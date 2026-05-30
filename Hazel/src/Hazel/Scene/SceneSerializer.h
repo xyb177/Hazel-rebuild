@@ -14,6 +14,8 @@ namespace Hazel {
 
 		bool Deserialize(const std::string& filepath);
 		bool DeserializeRuntime(const std::string& filepath);
+		std::string SerializeToString() const;
+		bool DeserializeFromString(const std::string& data);
 	private:
 		Ref<Scene> m_Scene;
 	};

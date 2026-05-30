@@ -19,6 +19,8 @@ namespace Sandbox
 		void OnCreate()
 		{
 			m_Player = FindEntityByName("Player");
+			if (m_Player == null)
+				m_Player = FindEntityByName("Preview Sprite");
 		}
 
 		void OnUpdate(float ts)

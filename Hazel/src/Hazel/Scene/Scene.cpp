@@ -1,25 +1,88 @@
 #include "hzpch.h"
 #include "Scene.h"
-#include "Entity.h"
 
+#include "Entity.h"
 #include "Components.h"
 #include "ScriptableEntity.h"
-#include "Hazel/Scripting/ScriptEngine.h"
-#include "Hazel/Renderer/Renderer2D.h"
 #include "Hazel/Physics/Physics2D.h"
+#include "Hazel/Renderer/Mesh.h"
+#include "Hazel/Renderer/Renderer2D.h"
+#include "Hazel/Renderer/Renderer3D.h"
+#include "Hazel/Renderer/Scene3DRenderDriver.h"
+#include "Hazel/Scripting/ScriptEngine.h"
 
 #include <glm/glm.hpp>
 
-#include "Entity.h"
-
-// Box2D
-#include "box2d/b2_world.h"
 #include "box2d/b2_body.h"
+#include "box2d/b2_circle_shape.h"
 #include "box2d/b2_fixture.h"
 #include "box2d/b2_polygon_shape.h"
-#include "box2d/b2_circle_shape.h"
+#include "box2d/b2_world.h"
 
 namespace Hazel {
+	namespace
+	{
+		template<typename... Component>
+		static void CopyComponent(entt::registry& dst, entt::registry& src, const std::unordered_map<UUID, entt::entity>& enttMap)
+		{
+			([&]()
+			{
+				auto view = src.view<Component>();
+				for (auto srcEntity : view)
+				{
+					entt::entity dstEntity = enttMap.at(src.get<IDComponent>(srcEntity).ID);
+					auto& srcComponent = src.get<Component>(srcEntity);
+					dst.emplace_or_replace<Component>(dstEntity, srcComponent);
+				}
+			}(), ...);
+		}
+
+		template<typename... Component>
+		static void CopyComponent(ComponentGroup<Component...>, entt::registry& dst, entt::registry& src, const std::unordered_map<UUID, entt::entity>& enttMap)
+		{
+			CopyComponent<Component...>(dst, src, enttMap);
+		}
+
+		template<typename... Component>
+		static void CopyComponentIfExists(Entity dst, Entity src)
+		{
+			([&]()
+			{
+				if (src.HasComponent<Component>())
+					dst.AddOrReplaceComponent<Component>(src.GetComponent<Component>());
+			}(), ...);
+		}
+
+		template<typename... Component>
+		static void CopyComponentIfExists(ComponentGroup<Component...>, Entity dst, Entity src)
+		{
+			CopyComponentIfExists<Component...>(dst, src);
+		}
+
+		void RenderSceneSprites(entt::registry& registry)
+		{
+			auto group = registry.group<TransformComponent>(entt::get<SpriteRendererComponent>);
+			for (auto entity : group)
+			{
+				auto [transform, sprite] = group.get<TransformComponent, SpriteRendererComponent>(entity);
+				Renderer2D::DrawSprite(transform.GetTransform(), sprite, (int)entity);
+			}
+
+			auto circleView = registry.view<TransformComponent, CircleRendererComponent>();
+			for (auto entity : circleView)
+			{
+				auto [transform, circle] = circleView.get<TransformComponent, CircleRendererComponent>(entity);
+				Renderer2D::DrawCircle(transform.GetTransform(), circle.Color, circle.Thickness, circle.Fade, (int)entity);
+			}
+
+			auto textView = registry.view<TransformComponent, TextComponent>();
+			for (auto entity : textView)
+			{
+				auto [transform, text] = textView.get<TransformComponent, TextComponent>(entity);
+				Renderer2D::DrawString(text.TextString, transform.GetTransform(), text, (int)entity);
+			}
+		}
+	}
 
 	Scene::Scene()
 	{
@@ -30,48 +93,9 @@ namespace Hazel {
 		delete m_PhysicsWorld;
 	}
 
-	template<typename... Component>
-	static void CopyComponent(entt::registry& dst, entt::registry& src, const std::unordered_map<UUID, entt::entity>& enttMap)
-	{
-		([&]()
-		{
-			auto view = src.view<Component>();
-			for (auto srcEntity : view)
-			{
-				entt::entity dstEntity = enttMap.at(src.get<IDComponent>(srcEntity).ID);
-
-				auto& srcComponent = src.get<Component>(srcEntity);
-				dst.emplace_or_replace<Component>(dstEntity, srcComponent);
-			}
-		}(), ...);
-	}
-
-	template<typename... Component>
-	static void CopyComponent(ComponentGroup<Component...>, entt::registry& dst, entt::registry& src, const std::unordered_map<UUID, entt::entity>& enttMap)
-	{
-		CopyComponent<Component...>(dst, src, enttMap);
-	}
-
-	template<typename... Component>
-	static void CopyComponentIfExists(Entity dst, Entity src)
-	{
-		([&]()
-		{
-			if (src.HasComponent<Component>())
-				dst.AddOrReplaceComponent<Component>(src.GetComponent<Component>());
-		}(), ...);
-	}
-
-	template<typename... Component>
-	static void CopyComponentIfExists(ComponentGroup<Component...>, Entity dst, Entity src)
-	{
-		CopyComponentIfExists<Component...>(dst, src);
-	}
-
 	Ref<Scene> Scene::Copy(Ref<Scene> other)
 	{
 		Ref<Scene> newScene = CreateRef<Scene>();
-
 		newScene->m_ViewportWidth = other->m_ViewportWidth;
 		newScene->m_ViewportHeight = other->m_ViewportHeight;
 
@@ -79,7 +103,6 @@ namespace Hazel {
 		auto& dstSceneRegistry = newScene->m_Registry;
 		std::unordered_map<UUID, entt::entity> enttMap;
 
-		// Create entities in new scene
 		auto idView = srcSceneRegistry.view<IDComponent>();
 		for (auto e : idView)
 		{
@@ -89,9 +112,7 @@ namespace Hazel {
 			enttMap[uuid] = (entt::entity)newEntity;
 		}
 
-		// Copy components (except IDComponent and TagComponent)
 		CopyComponent(AllComponents{}, dstSceneRegistry, srcSceneRegistry, enttMap);
-
 		return newScene;
 	}
 
@@ -107,9 +128,7 @@ namespace Hazel {
 		entity.AddComponent<TransformComponent>();
 		auto& tag = entity.AddComponent<TagComponent>();
 		tag.Tag = name.empty() ? "Entity" : name;
-
 		m_EntityMap[uuid] = entity;
-
 		return entity;
 	}
 
@@ -119,33 +138,36 @@ namespace Hazel {
 		m_Registry.destroy(entity);
 	}
 
+	Entity Scene::DuplicateEntity(Entity entity)
+	{
+		std::string name = entity.GetName();
+		Entity newEntity = CreateEntity(name);
+		CopyComponentIfExists(AllComponents{}, newEntity, entity);
+		return newEntity;
+	}
+
 	void Scene::OnRuntimeStart()
 	{
 		m_IsRunning = true;
-
 		OnPhysics2DStart();
-
-		// Scripting
-		{
+		const bool scriptingAvailable = ScriptEngine::IsInitialized();
+		if (scriptingAvailable)
 			ScriptEngine::OnRuntimeStart(this);
-			// Instantiate all script entities
 
+		if (scriptingAvailable)
+		{
 			auto view = m_Registry.view<ScriptComponent>();
 			for (auto e : view)
-			{
-				Entity entity = { e, this };
-				ScriptEngine::OnCreateEntity(entity);
-			}
+				ScriptEngine::OnCreateEntity(Entity{ e, this });
 		}
 	}
 
 	void Scene::OnRuntimeStop()
 	{
 		m_IsRunning = false;
-
 		OnPhysics2DStop();
-
-		ScriptEngine::OnRuntimeStop();
+		if (ScriptEngine::IsInitialized())
+			ScriptEngine::OnRuntimeStop();
 	}
 
 	void Scene::OnSimulationStart()
@@ -162,37 +184,31 @@ namespace Hazel {
 	{
 		if (!m_IsPaused || m_StepFrames-- > 0)
 		{
-			// Update scripts
+			if (ScriptEngine::IsInitialized())
 			{
-				// C# Entity OnUpdate
-				auto view = m_Registry.view<ScriptComponent>();
-				for (auto e : view)
-				{
-					Entity entity = { e, this };
-					ScriptEngine::OnUpdateEntity(entity, ts);
-				}
-
-				m_Registry.view<NativeScriptComponent>().each([=](auto entity, auto& nsc)
-					{
-						// TODO: Move to Scene::OnScenePlay
-						if (!nsc.Instance)
-						{
-							nsc.Instance = nsc.InstantiateScript();
-							nsc.Instance->m_Entity = Entity{ entity, this };
-							nsc.Instance->OnCreate();
-						}
-
-						nsc.Instance->OnUpdate(ts);
-					});
+				auto scriptView = m_Registry.view<ScriptComponent>();
+				for (auto e : scriptView)
+					ScriptEngine::OnUpdateEntity(Entity{ e, this }, ts);
 			}
 
-			// Physics
+			m_Registry.view<NativeScriptComponent>().each([=](auto entity, auto& nsc)
+			{
+				if (!nsc.Instance)
+				{
+					nsc.Instance = nsc.InstantiateScript();
+					nsc.Instance->m_Entity = Entity{ entity, this };
+					nsc.Instance->OnCreate();
+				}
+
+				nsc.Instance->OnUpdate(ts);
+			});
+
+			if (m_PhysicsWorld)
 			{
 				const int32_t velocityIterations = 6;
 				const int32_t positionIterations = 2;
 				m_PhysicsWorld->Step(ts, velocityIterations, positionIterations);
 
-				// Retrieve transform from Box2D
 				auto view = m_Registry.view<Rigidbody2DComponent>();
 				for (auto e : view)
 				{
@@ -201,6 +217,8 @@ namespace Hazel {
 					auto& rb2d = entity.GetComponent<Rigidbody2DComponent>();
 
 					b2Body* body = (b2Body*)rb2d.RuntimeBody;
+					if (!body)
+						continue;
 
 					const auto& position = body->GetPosition();
 					transform.Translation.x = position.x;
@@ -210,15 +228,13 @@ namespace Hazel {
 			}
 		}
 
-		// Render 2D
 		Camera* mainCamera = nullptr;
-		glm::mat4 cameraTransform;
+		glm::mat4 cameraTransform = glm::mat4(1.0f);
 		{
 			auto view = m_Registry.view<TransformComponent, CameraComponent>();
 			for (auto entity : view)
 			{
 				auto [transform, camera] = view.get<TransformComponent, CameraComponent>(entity);
-				
 				if (camera.Primary)
 				{
 					mainCamera = &camera.Camera;
@@ -229,82 +245,63 @@ namespace Hazel {
 		}
 
 		if (mainCamera)
-		{
-			Renderer2D::BeginScene(*mainCamera, cameraTransform);
-
-			// Draw sprites
-			{
-				auto group = m_Registry.group<TransformComponent>(entt::get<SpriteRendererComponent>);
-				for (auto entity : group)
-				{
-					auto [transform, sprite] = group.get<TransformComponent, SpriteRendererComponent>(entity);
-
-					Renderer2D::DrawSprite(transform.GetTransform(), sprite, (int)entity);
-				}
-			}
-
-			// Draw circles
-			{
-				auto view = m_Registry.view<TransformComponent, CircleRendererComponent>();
-				for (auto entity : view)
-				{
-					auto [transform, circle] = view.get<TransformComponent, CircleRendererComponent>(entity);
-
-					Renderer2D::DrawCircle(transform.GetTransform(), circle.Color, circle.Thickness, circle.Fade, (int)entity);
-				}
-			}
-
-			// Draw text
-			{
-				auto view = m_Registry.view<TransformComponent, TextComponent>();
-				for (auto entity : view)
-				{
-					auto [transform, text] = view.get<TransformComponent, TextComponent>(entity);
-
-					Renderer2D::DrawString(text.TextString, transform.GetTransform(), text, (int)entity);
-				}
-			}
-
-			Renderer2D::EndScene();
-		}
-
+			RenderSceneRuntime(*mainCamera, cameraTransform);
 	}
 
 	void Scene::OnUpdateSimulation(Timestep ts, EditorCamera& camera)
 	{
-		if (!m_IsPaused || m_StepFrames-- > 0)
+		if ((!m_IsPaused || m_StepFrames-- > 0) && m_PhysicsWorld)
 		{
-			// Physics
+			const int32_t velocityIterations = 6;
+			const int32_t positionIterations = 2;
+			m_PhysicsWorld->Step(ts, velocityIterations, positionIterations);
+
+			auto view = m_Registry.view<Rigidbody2DComponent>();
+			for (auto e : view)
 			{
-				const int32_t velocityIterations = 6;
-				const int32_t positionIterations = 2;
-				m_PhysicsWorld->Step(ts, velocityIterations, positionIterations);
+				Entity entity = { e, this };
+				auto& transform = entity.GetComponent<TransformComponent>();
+				auto& rb2d = entity.GetComponent<Rigidbody2DComponent>();
 
-				// Retrieve transform from Box2D
-				auto view = m_Registry.view<Rigidbody2DComponent>();
-				for (auto e : view)
-				{
-					Entity entity = { e, this };
-					auto& transform = entity.GetComponent<TransformComponent>();
-					auto& rb2d = entity.GetComponent<Rigidbody2DComponent>();
+				b2Body* body = (b2Body*)rb2d.RuntimeBody;
+				if (!body)
+					continue;
 
-					b2Body* body = (b2Body*)rb2d.RuntimeBody;
-					const auto& position = body->GetPosition();
-					transform.Translation.x = position.x;
-					transform.Translation.y = position.y;
-					transform.Rotation.z = body->GetAngle();
-				}
+				const auto& position = body->GetPosition();
+				transform.Translation.x = position.x;
+				transform.Translation.y = position.y;
+				transform.Rotation.z = body->GetAngle();
 			}
 		}
 
-		// Render
 		RenderScene(camera);
 	}
 
 	void Scene::OnUpdateEditor(Timestep ts, EditorCamera& camera)
 	{
-		// Render
 		RenderScene(camera);
+	}
+
+	void Scene::OnRenderRuntimePreview()
+	{
+		Camera* mainCamera = nullptr;
+		glm::mat4 cameraTransform = glm::mat4(1.0f);
+		{
+			auto view = m_Registry.view<TransformComponent, CameraComponent>();
+			for (auto entity : view)
+			{
+				auto [transform, camera] = view.get<TransformComponent, CameraComponent>(entity);
+				if (camera.Primary)
+				{
+					mainCamera = &camera.Camera;
+					cameraTransform = transform.GetTransform();
+					break;
+				}
+			}
+		}
+
+		if (mainCamera)
+			RenderSceneRuntime(*mainCamera, cameraTransform);
 	}
 
 	void Scene::OnViewportResize(uint32_t width, uint32_t height)
@@ -315,7 +312,6 @@ namespace Hazel {
 		m_ViewportWidth = width;
 		m_ViewportHeight = height;
 
-		// Resize our non-FixedAspectRatio cameras
 		auto view = m_Registry.view<CameraComponent>();
 		for (auto entity : view)
 		{
@@ -323,32 +319,6 @@ namespace Hazel {
 			if (!cameraComponent.FixedAspectRatio)
 				cameraComponent.Camera.SetViewportSize(width, height);
 		}
-	}
-
-	Entity Scene::GetPrimaryCameraEntity()
-	{
-		auto view = m_Registry.view<CameraComponent>();
-		for (auto entity : view)
-		{
-			const auto& camera = view.get<CameraComponent>(entity);
-			if (camera.Primary)
-				return Entity{entity, this};
-		}
-		return {};
-	}
-
-	void Scene::Step(int frames)
-	{
-		m_StepFrames = frames;
-	}
-
-	Entity Scene::DuplicateEntity(Entity entity)
-	{
-		// Copy name because we're going to modify component data structure
-		std::string name = entity.GetName();
-		Entity newEntity = CreateEntity(name);
-		CopyComponentIfExists(AllComponents{}, newEntity, entity);
-		return newEntity;
 	}
 
 	Entity Scene::FindEntityByName(std::string_view name)
@@ -360,16 +330,34 @@ namespace Hazel {
 			if (tc.Tag == name)
 				return Entity{ entity, this };
 		}
+
 		return {};
 	}
 
 	Entity Scene::GetEntityByUUID(UUID uuid)
 	{
-		// TODO(Yan): Maybe should be assert
-		if (m_EntityMap.find(uuid) != m_EntityMap.end())
-			return { m_EntityMap.at(uuid), this };
+		auto it = m_EntityMap.find(uuid);
+		if (it == m_EntityMap.end())
+			return {};
 
+		return Entity(it->second, this);
+	}
+
+	Entity Scene::GetPrimaryCameraEntity()
+	{
+		auto view = m_Registry.view<CameraComponent>();
+		for (auto entity : view)
+		{
+			const auto& camera = view.get<CameraComponent>(entity);
+			if (camera.Primary)
+				return Entity{ entity, this };
+		}
 		return {};
+	}
+
+	void Scene::Step(int frames)
+	{
+		m_StepFrames = frames;
 	}
 
 	void Scene::OnPhysics2DStart()
@@ -387,9 +375,9 @@ namespace Hazel {
 			bodyDef.type = Utils::Rigidbody2DTypeToBox2DBody(rb2d.Type);
 			bodyDef.position.Set(transform.Translation.x, transform.Translation.y);
 			bodyDef.angle = transform.Rotation.z;
+			bodyDef.fixedRotation = rb2d.FixedRotation;
 
 			b2Body* body = m_PhysicsWorld->CreateBody(&bodyDef);
-			body->SetFixedRotation(rb2d.FixedRotation);
 			rb2d.RuntimeBody = body;
 
 			if (entity.HasComponent<BoxCollider2DComponent>())
@@ -397,7 +385,8 @@ namespace Hazel {
 				auto& bc2d = entity.GetComponent<BoxCollider2DComponent>();
 
 				b2PolygonShape boxShape;
-				boxShape.SetAsBox(bc2d.Size.x * transform.Scale.x, bc2d.Size.y * transform.Scale.y, b2Vec2(bc2d.Offset.x, bc2d.Offset.y), 0.0f);
+				boxShape.SetAsBox(bc2d.Size.x * transform.Scale.x, bc2d.Size.y * transform.Scale.y,
+					b2Vec2(bc2d.Offset.x, bc2d.Offset.y), 0.0f);
 
 				b2FixtureDef fixtureDef;
 				fixtureDef.shape = &boxShape;
@@ -405,7 +394,7 @@ namespace Hazel {
 				fixtureDef.friction = bc2d.Friction;
 				fixtureDef.restitution = bc2d.Restitution;
 				fixtureDef.restitutionThreshold = bc2d.RestitutionThreshold;
-				body->CreateFixture(&fixtureDef);
+				bc2d.RuntimeFixture = body->CreateFixture(&fixtureDef);
 			}
 
 			if (entity.HasComponent<CircleCollider2DComponent>())
@@ -414,7 +403,7 @@ namespace Hazel {
 
 				b2CircleShape circleShape;
 				circleShape.m_p.Set(cc2d.Offset.x, cc2d.Offset.y);
-				circleShape.m_radius = transform.Scale.x * cc2d.Radius;
+				circleShape.m_radius = cc2d.Radius * transform.Scale.x;
 
 				b2FixtureDef fixtureDef;
 				fixtureDef.shape = &circleShape;
@@ -422,7 +411,7 @@ namespace Hazel {
 				fixtureDef.friction = cc2d.Friction;
 				fixtureDef.restitution = cc2d.Restitution;
 				fixtureDef.restitutionThreshold = cc2d.RestitutionThreshold;
-				body->CreateFixture(&fixtureDef);
+				cc2d.RuntimeFixture = body->CreateFixture(&fixtureDef);
 			}
 		}
 	}
@@ -435,110 +424,154 @@ namespace Hazel {
 
 	void Scene::RenderScene(EditorCamera& camera)
 	{
+		Renderer3D::BeginScene(camera);
+		const auto frameData = Scene3DRenderDriver::CollectFrameData(shared_from_this());
+
+		if (!frameData.DirectionalLights.empty())
+		{
+			const auto& light = frameData.DirectionalLights.front();
+			DirectionalLightRenderData renderLight;
+			renderLight.Direction = light.Direction;
+			renderLight.Color = light.Color;
+			renderLight.Intensity = light.Intensity;
+			Renderer3D::SetDirectionalLight(&renderLight);
+		}
+		else
+		{
+			Renderer3D::SetDirectionalLight(nullptr);
+		}
+
+		std::vector<PointLightRenderData> pointLights;
+		pointLights.reserve(frameData.PointLights.size());
+		for (const auto& light : frameData.PointLights)
+		{
+			PointLightRenderData renderLight;
+			renderLight.Position = light.Position;
+			renderLight.Color = light.Color;
+			renderLight.Intensity = light.Intensity;
+			renderLight.Range = light.Range;
+			pointLights.push_back(renderLight);
+		}
+		Renderer3D::SetPointLights(pointLights);
+
+		for (const auto& mesh : frameData.Meshes)
+		{
+			auto resolvedMesh = MeshLibrary::GetOrLoad(mesh.MeshAsset);
+			auto material = MeshMaterialLibrary::Load(mesh.MaterialAsset);
+			if (!material.UseTexture)
+				material.AlbedoColor = Scene3DRenderDriver::ComputeMeshPreviewTint(mesh, frameData);
+
+			if (resolvedMesh && resolvedMesh->IsValid())
+				Renderer3D::SubmitMesh(resolvedMesh, material, mesh.Transform);
+			else
+				Renderer2D::DrawQuad(mesh.Transform * glm::scale(glm::mat4(1.0f), glm::vec3(1.25f)), Scene3DRenderDriver::ComputeMeshPreviewTint(mesh, frameData), (int)mesh.EntityID);
+		}
+
+		Renderer3D::EndScene();
+
 		Renderer2D::BeginScene(camera);
-
-		// Draw sprites
-		{
-			auto group = m_Registry.group<TransformComponent>(entt::get<SpriteRendererComponent>);
-			for (auto entity : group)
-			{
-				auto [transform, sprite] = group.get<TransformComponent, SpriteRendererComponent>(entity);
-
-				Renderer2D::DrawSprite(transform.GetTransform(), sprite, (int)entity);
-			}
-		}
-
-		// Draw circles
-		{
-			auto view = m_Registry.view<TransformComponent, CircleRendererComponent>();
-			for (auto entity : view)
-			{
-				auto [transform, circle] = view.get<TransformComponent, CircleRendererComponent>(entity);
-
-				Renderer2D::DrawCircle(transform.GetTransform(), circle.Color, circle.Thickness, circle.Fade, (int)entity);
-			}
-		}
-
-		// Draw text
-		{
-			auto view = m_Registry.view<TransformComponent, TextComponent>();
-			for (auto entity : view)
-			{
-				auto [transform, text] = view.get<TransformComponent, TextComponent>(entity);
-
-				Renderer2D::DrawString(text.TextString, transform.GetTransform(), text, (int)entity);
-			}
-		}
-
+		RenderSceneSprites(m_Registry);
 		Renderer2D::EndScene();
 	}
-  
-  template<typename T>
+
+	void Scene::RenderSceneRuntime(Camera& camera, const glm::mat4& cameraTransform)
+	{
+		Renderer3D::BeginScene(camera, cameraTransform);
+		const auto frameData = Scene3DRenderDriver::CollectFrameData(shared_from_this());
+
+		if (!frameData.DirectionalLights.empty())
+		{
+			const auto& light = frameData.DirectionalLights.front();
+			DirectionalLightRenderData renderLight;
+			renderLight.Direction = light.Direction;
+			renderLight.Color = light.Color;
+			renderLight.Intensity = light.Intensity;
+			Renderer3D::SetDirectionalLight(&renderLight);
+		}
+		else
+		{
+			Renderer3D::SetDirectionalLight(nullptr);
+		}
+
+		std::vector<PointLightRenderData> pointLights;
+		pointLights.reserve(frameData.PointLights.size());
+		for (const auto& light : frameData.PointLights)
+		{
+			PointLightRenderData renderLight;
+			renderLight.Position = light.Position;
+			renderLight.Color = light.Color;
+			renderLight.Intensity = light.Intensity;
+			renderLight.Range = light.Range;
+			pointLights.push_back(renderLight);
+		}
+		Renderer3D::SetPointLights(pointLights);
+
+		for (const auto& mesh : frameData.Meshes)
+		{
+			auto resolvedMesh = MeshLibrary::GetOrLoad(mesh.MeshAsset);
+			auto material = MeshMaterialLibrary::Load(mesh.MaterialAsset);
+			if (!material.UseTexture)
+				material.AlbedoColor = Scene3DRenderDriver::ComputeMeshPreviewTint(mesh, frameData);
+
+			if (resolvedMesh && resolvedMesh->IsValid())
+				Renderer3D::SubmitMesh(resolvedMesh, material, mesh.Transform);
+			else
+				Renderer2D::DrawQuad(mesh.Transform * glm::scale(glm::mat4(1.0f), glm::vec3(1.25f)), Scene3DRenderDriver::ComputeMeshPreviewTint(mesh, frameData), (int)mesh.EntityID);
+		}
+
+		Renderer3D::EndScene();
+
+		Renderer2D::BeginScene(camera, cameraTransform);
+		RenderSceneSprites(m_Registry);
+		Renderer2D::EndScene();
+	}
+
+	template<typename T>
 	void Scene::OnComponentAdded(Entity entity, T& component)
 	{
 		static_assert(sizeof(T) == 0);
 	}
 
 	template<>
-	void Scene::OnComponentAdded<IDComponent>(Entity entity, IDComponent& component)
-	{
-	}
-
+	void Scene::OnComponentAdded<IDComponent>(Entity entity, IDComponent& component) {}
 	template<>
-	void Scene::OnComponentAdded<TransformComponent>(Entity entity, TransformComponent& component)
-	{
-	}
+	void Scene::OnComponentAdded<TransformComponent>(Entity entity, TransformComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<TagComponent>(Entity entity, TagComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<NativeScriptComponent>(Entity entity, NativeScriptComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<ScriptComponent>(Entity entity, ScriptComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<SpriteRendererComponent>(Entity entity, SpriteRendererComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<CircleRendererComponent>(Entity entity, CircleRendererComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<MeshRendererComponent>(Entity entity, MeshRendererComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<DirectionalLightComponent>(Entity entity, DirectionalLightComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<PointLightComponent>(Entity entity, PointLightComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<SkyboxComponent>(Entity entity, SkyboxComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<Rigidbody2DComponent>(Entity entity, Rigidbody2DComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<BoxCollider2DComponent>(Entity entity, BoxCollider2DComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<CircleCollider2DComponent>(Entity entity, CircleCollider2DComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<RenderFeatureBridgeComponent>(Entity entity, RenderFeatureBridgeComponent& component) {}
+	template<>
+	void Scene::OnComponentAdded<TextComponent>(Entity entity, TextComponent& component) {}
 
 	template<>
 	void Scene::OnComponentAdded<CameraComponent>(Entity entity, CameraComponent& component)
 	{
+		if (component.PerspectiveProjection)
+			component.Camera.SetProjectionType(SceneCamera::ProjectionType::Perspective);
+
 		if (m_ViewportWidth > 0 && m_ViewportHeight > 0)
 			component.Camera.SetViewportSize(m_ViewportWidth, m_ViewportHeight);
 	}
-
-	template<>
-	void Scene::OnComponentAdded<ScriptComponent>(Entity entity, ScriptComponent& component)
-	{
-	}
-
-	template<>
-	void Scene::OnComponentAdded<SpriteRendererComponent>(Entity entity, SpriteRendererComponent& component)
-	{
-	}
-
-	template<>
-	void Scene::OnComponentAdded<CircleRendererComponent>(Entity entity, CircleRendererComponent& component)
-	{
-	}
-
-	template<>
-	void Scene::OnComponentAdded<TagComponent>(Entity entity, TagComponent& component)
-	{
-	}
-
-	template<>
-	void Scene::OnComponentAdded<NativeScriptComponent>(Entity entity, NativeScriptComponent& component)
-	{
-	}
-
-	template<>
-	void Scene::OnComponentAdded<Rigidbody2DComponent>(Entity entity, Rigidbody2DComponent& component)
-	{
-	}
-
-	template<>
-	void Scene::OnComponentAdded<BoxCollider2DComponent>(Entity entity, BoxCollider2DComponent& component)
-	{
-	}
-
-	template<>
-	void Scene::OnComponentAdded<CircleCollider2DComponent>(Entity entity, CircleCollider2DComponent& component)
-	{
-	}
-
-	template<>
-	void Scene::OnComponentAdded<TextComponent>(Entity entity, TextComponent& component)
-	{
-	}
-
 }

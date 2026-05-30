@@ -1,0 +1,29 @@
+#include "hzpch.h"
+#include "SceneRenderFeatureDriver.h"
+
+namespace Hazel
+{
+	SceneRenderFrameDirectives SceneRenderFeatureDriver::BuildFrameDirectives(const std::shared_ptr<Scene>& scene)
+	{
+		SceneRenderFrameDirectives directives;
+		directives.Summary = SceneRenderExtensions::BuildFeatureSummary(scene);
+
+		if (directives.Summary.HasSkybox)
+			directives.ClearColor = { 0.08f, 0.12f, 0.20f, 1.0f };
+
+		if (directives.Summary.HasWater)
+			directives.AccentColor = { 0.10f, 0.48f, 0.72f, 1.0f };
+
+		if (directives.Summary.HasBloom)
+		{
+			directives.ClearColor.r += 0.02f;
+			directives.ClearColor.g += 0.02f;
+			directives.ClearColor.b += 0.02f;
+		}
+
+		if (directives.Summary.HasShadows)
+			directives.HighlightGameView = true;
+
+		return directives;
+	}
+}

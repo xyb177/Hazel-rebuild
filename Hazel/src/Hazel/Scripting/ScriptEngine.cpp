@@ -135,11 +135,7 @@ namespace Hazel {
 		Scope<filewatch::FileWatch<std::string>> AppAssemblyFileWatcher;
 		bool AssemblyReloadPending = false;
 
-#ifdef HZ_DEBUG
-		bool EnableDebugging = true;
-#else
 		bool EnableDebugging = false;
-#endif
 		// Runtime
 
 		Scene* SceneContext = nullptr;
@@ -163,6 +159,9 @@ namespace Hazel {
 
 	void ScriptEngine::Init()
 	{
+		if (s_Data)
+			Shutdown();
+
 		s_Data = new ScriptEngineData();
 
 		InitMono();
@@ -191,10 +190,24 @@ namespace Hazel {
 		s_Data->EntityClass = ScriptClass("Hazel", "Entity", true);
 	}
 
+	bool ScriptEngine::IsInitialized()
+	{
+		return s_Data != nullptr && s_Data->RootDomain != nullptr;
+	}
+
+	bool ScriptEngine::IsAssemblyLoaded()
+	{
+		return s_Data && s_Data->CoreAssemblyImage && s_Data->AppAssemblyImage;
+	}
+
 	void ScriptEngine::Shutdown()
 	{
+		if (!s_Data)
+			return;
+
 		ShutdownMono();
 		delete s_Data;
+		s_Data = nullptr;
 	}
 
 	void ScriptEngine::InitMono()
@@ -226,10 +239,22 @@ namespace Hazel {
 
 	void ScriptEngine::ShutdownMono()
 	{
+		if (!s_Data)
+			return;
+
+		if (s_Data->AppAssemblyFileWatcher)
+			s_Data->AppAssemblyFileWatcher.reset();
+
+		if (!s_Data->RootDomain)
+			return;
+
 		mono_domain_set(mono_get_root_domain(), false);
 
-		mono_domain_unload(s_Data->AppDomain);
-		s_Data->AppDomain = nullptr;
+		if (s_Data->AppDomain)
+		{
+			mono_domain_unload(s_Data->AppDomain);
+			s_Data->AppDomain = nullptr;
+		}
 		
 		mono_jit_cleanup(s_Data->RootDomain);
 		s_Data->RootDomain = nullptr;
@@ -264,20 +289,28 @@ namespace Hazel {
 		return true;
 	}
 
-	void ScriptEngine::ReloadAssembly()
+	bool ScriptEngine::ReloadAssembly()
 	{
+		if (!s_Data || s_Data->CoreAssemblyFilepath.empty() || s_Data->AppAssemblyFilepath.empty())
+			return false;
+
 		mono_domain_set(mono_get_root_domain(), false);
 
-		mono_domain_unload(s_Data->AppDomain);
+		if (s_Data->AppDomain)
+			mono_domain_unload(s_Data->AppDomain);
 
-		LoadAssembly(s_Data->CoreAssemblyFilepath);
-		LoadAppAssembly(s_Data->AppAssemblyFilepath);
+		const bool coreLoaded = LoadAssembly(s_Data->CoreAssemblyFilepath);
+		const bool appLoaded = coreLoaded && LoadAppAssembly(s_Data->AppAssemblyFilepath);
+		if (!coreLoaded || !appLoaded)
+			return false;
+
 		LoadAssemblyClasses();
 
 		ScriptGlue::RegisterComponents();
 
 		// Retrieve and instantiate class
 		s_Data->EntityClass = ScriptClass("Hazel", "Entity", true);
+		return true;
 	}
 
 	void ScriptEngine::OnRuntimeStart(Scene* scene)

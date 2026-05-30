@@ -144,11 +144,13 @@ namespace Hazel {
 	public:
 		static void Init();
 		static void Shutdown();
+		static bool IsInitialized();
+		static bool IsAssemblyLoaded();
 
 		static bool LoadAssembly(const std::filesystem::path& filepath);
 		static bool LoadAppAssembly(const std::filesystem::path& filepath);
 		
-		static void ReloadAssembly();
+		static bool ReloadAssembly();
 
 		static void OnRuntimeStart(Scene* scene);
 		static void OnRuntimeStop();

@@ -27,6 +27,42 @@ namespace Hazel
 		}
 	}
 
+	public class SpriteRendererComponent : Component
+	{
+	}
+
+	public class CircleRendererComponent : Component
+	{
+	}
+
+	public class MeshRendererComponent : Component
+	{
+	}
+
+	public class CameraComponent : Component
+	{
+	}
+
+	public class DirectionalLightComponent : Component
+	{
+	}
+
+	public class PointLightComponent : Component
+	{
+	}
+
+	public class SkyboxComponent : Component
+	{
+	}
+
+	public class ScriptComponent : Component
+	{
+	}
+
+	public class NativeScriptComponent : Component
+	{
+	}
+
 	public class Rigidbody2DComponent : Component
 	{
 		public enum BodyType { Static = 0, Dynamic, Kinematic }
@@ -56,6 +92,18 @@ namespace Hazel
 			InternalCalls.Rigidbody2DComponent_ApplyLinearImpulseToCenter(Entity.ID, ref impulse, wake);
 		}
 
+	}
+
+	public class BoxCollider2DComponent : Component
+	{
+	}
+
+	public class CircleCollider2DComponent : Component
+	{
+	}
+
+	public class RenderFeatureBridgeComponent : Component
+	{
 	}
 
 	public class TextComponent : Component

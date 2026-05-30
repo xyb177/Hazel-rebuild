@@ -7,9 +7,11 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
+#ifndef HZ_DISABLE_VULKAN_SHADER_PIPELINE
 #include <shaderc/shaderc.hpp>
 #include <spirv_cross/spirv_cross.hpp>
 #include <spirv_cross/spirv_glsl.hpp>
+#endif
 
 namespace Hazel {
 
@@ -26,6 +28,7 @@ namespace Hazel {
 			return 0;
 		}
 
+#ifndef HZ_DISABLE_VULKAN_SHADER_PIPELINE
 		static shaderc_shader_kind GLShaderStageToShaderC(GLenum stage)
 		{
 			switch (stage)
@@ -36,6 +39,7 @@ namespace Hazel {
 			HZ_CORE_ASSERT(false);
 			return (shaderc_shader_kind)0;
 		}
+#endif
 
 		static const char* GLShaderStageToString(GLenum stage)
 		{
@@ -91,11 +95,13 @@ namespace Hazel {
 	{
 		HZ_PROFILE_FUNCTION();
 
-		Utils::CreateCacheDirectoryIfNeeded();
-
 		std::string source = ReadFile(filepath);
 		auto shaderSources = PreProcess(source);
 
+#ifdef HZ_DISABLE_VULKAN_SHADER_PIPELINE
+		Compile(shaderSources);
+#else
+		Utils::CreateCacheDirectoryIfNeeded();
 		{
 			Timer timer;
 			CompileOrGetVulkanBinaries(shaderSources);
@@ -103,6 +109,7 @@ namespace Hazel {
 			CreateProgram();
 			HZ_CORE_WARN("Shader creation took {0} ms", timer.ElapsedMillis());
 		}
+#endif
 
 		// Extract name from filepath
 		auto lastSlash = filepath.find_last_of("/\\");
@@ -121,9 +128,14 @@ namespace Hazel {
 		sources[GL_VERTEX_SHADER] = vertexSrc;
 		sources[GL_FRAGMENT_SHADER] = fragmentSrc;
 
+#ifdef HZ_DISABLE_VULKAN_SHADER_PIPELINE
+		Compile(sources);
+#else
+		Utils::CreateCacheDirectoryIfNeeded();
 		CompileOrGetVulkanBinaries(sources);
 		CompileOrGetOpenGLBinaries();
 		CreateProgram();
+#endif
 	}
 
 	OpenGLShader::~OpenGLShader()
@@ -189,6 +201,72 @@ namespace Hazel {
 		return shaderSources;
 	}
 
+	void OpenGLShader::Compile(const std::unordered_map<GLenum, std::string>& shaderSources)
+	{
+		GLint program = glCreateProgram();
+		HZ_CORE_ASSERT(shaderSources.size() <= 2, "We only support 2 shaders for now");
+
+		std::array<GLenum, 2> glShaderIDs;
+		int glShaderIDIndex = 0;
+		for (auto&& [stage, source] : shaderSources)
+		{
+			GLuint shader = glCreateShader(stage);
+
+			const GLchar* sourceCStr = (const GLchar*)source.c_str();
+			glShaderSource(shader, 1, &sourceCStr, 0);
+
+			glCompileShader(shader);
+
+			GLint isCompiled = 0;
+			glGetShaderiv(shader, GL_COMPILE_STATUS, &isCompiled);
+			if (isCompiled == GL_FALSE)
+			{
+				GLint maxLength = 0;
+				glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &maxLength);
+
+				std::vector<GLchar> infoLog(maxLength);
+				glGetShaderInfoLog(shader, maxLength, &maxLength, &infoLog[0]);
+
+				glDeleteShader(shader);
+				HZ_CORE_ERROR("{0}", infoLog.data());
+				HZ_CORE_ASSERT(false, "Shader compilation failure!");
+				break;
+			}
+
+			glAttachShader(program, shader);
+			glShaderIDs[glShaderIDIndex++] = shader;
+		}
+
+		m_RendererID = program;
+
+		glLinkProgram(program);
+		GLint isLinked = 0;
+		glGetProgramiv(program, GL_LINK_STATUS, (int*)&isLinked);
+		if (isLinked == GL_FALSE)
+		{
+			GLint maxLength = 0;
+			glGetProgramiv(program, GL_INFO_LOG_LENGTH, &maxLength);
+
+			std::vector<GLchar> infoLog(maxLength);
+			glGetProgramInfoLog(program, maxLength, &maxLength, &infoLog[0]);
+
+			glDeleteProgram(program);
+			for (auto id : glShaderIDs)
+				glDeleteShader(id);
+
+			HZ_CORE_ERROR("{0}", infoLog.data());
+			HZ_CORE_ASSERT(false, "Shader link failure!");
+			return;
+		}
+
+		for (auto id : glShaderIDs)
+		{
+			glDetachShader(program, id);
+			glDeleteShader(id);
+		}
+	}
+
+#ifndef HZ_DISABLE_VULKAN_SHADER_PIPELINE
 	void OpenGLShader::CompileOrGetVulkanBinaries(const std::unordered_map<GLenum, std::string>& shaderSources)
 	{
 		GLuint program = glCreateProgram();
@@ -368,6 +446,7 @@ namespace Hazel {
 			HZ_CORE_TRACE("    Members = {0}", memberCount);
 		}
 	}
+#endif
 
 	void OpenGLShader::Bind() const
 	{

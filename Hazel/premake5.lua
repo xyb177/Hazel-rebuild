@@ -84,13 +84,7 @@ project "Hazel"
 		defines "HZ_DEBUG"
 		runtime "Debug"
 		symbols "on"
-
-		links
-		{
-			"%{Library.ShaderC_Debug}",
-			"%{Library.SPIRV_Cross_Debug}",
-			"%{Library.SPIRV_Cross_GLSL_Debug}"
-		}
+		defines "HZ_DISABLE_VULKAN_SHADER_PIPELINE"
 
 	filter "configurations:Release"
 		defines "HZ_RELEASE"

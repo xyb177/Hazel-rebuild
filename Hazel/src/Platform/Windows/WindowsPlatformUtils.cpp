@@ -3,6 +3,7 @@
 #include "Hazel/Core/Application.h"
 
 #include <commdlg.h>
+#include <filesystem>
 #include <GLFW/glfw3.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
@@ -60,6 +61,28 @@ namespace Hazel {
 		if (GetSaveFileNameA(&ofn) == TRUE)
 			return ofn.lpstrFile;
 		
+		return std::string();
+	}
+
+	std::string FileDialogs::SaveFileInDirectory(const char* filter, const std::filesystem::path& initialDirectory)
+	{
+		OPENFILENAMEA ofn;
+		CHAR szFile[260] = { 0 };
+		const auto initialDirectoryString = initialDirectory.string();
+		ZeroMemory(&ofn, sizeof(OPENFILENAME));
+		ofn.lStructSize = sizeof(OPENFILENAME);
+		ofn.hwndOwner = glfwGetWin32Window((GLFWwindow*)Application::Get().GetWindow().GetNativeWindow());
+		ofn.lpstrFile = szFile;
+		ofn.nMaxFile = sizeof(szFile);
+		ofn.lpstrInitialDir = initialDirectoryString.empty() ? nullptr : initialDirectoryString.c_str();
+		ofn.lpstrFilter = filter;
+		ofn.nFilterIndex = 1;
+		ofn.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
+		ofn.lpstrDefExt = strchr(filter, '\0') + 1;
+
+		if (GetSaveFileNameA(&ofn) == TRUE)
+			return ofn.lpstrFile;
+
 		return std::string();
 	}
 

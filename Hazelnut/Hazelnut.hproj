@@ -1,0 +1,5 @@
+Project:
+  Name: Hazelnut
+  StartScene: Scenes\1.hazel
+  AssetDirectory: assets
+  ScriptModulePath: Scripts\Binaries\Sandbox.dll

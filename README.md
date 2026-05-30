@@ -1,60 +1,111 @@
-# Hazel [![License](https://img.shields.io/github/license/TheCherno/Hazel.svg)](https://github.com/TheCherno/Hazel/blob/master/LICENSE)
+# Hazel Rebuild
 
-![Hazel](/Resources/Branding/Hazel_Logo_Text_Light_Square.png?raw=true "Hazel")
+Hazel Rebuild is a Windows-first editor-focused rebuild based on TheCherno's Hazel, with the current work centered on two goals:
 
-Hazel is primarily an early-stage interactive application and rendering engine for Windows. Currently not much is implemented, however (almost) everything inside this repository is being created within YouTube videos, found at [thecherno.com/engine](https://thecherno.com/engine). 
+- rebuilding a cleaner `Hazelnut` editor workflow around project/scene assets
+- migrating toward a component-driven 3D scene pipeline without bringing tutorial-style application flow into the engine
 
-***
+This repository keeps Hazel as the structural baseline, then layers in:
 
-## Getting Started
-Visual Studio 2017 or 2019 is recommended, Hazel is officially untested on other development environments whilst we focus on a Windows build.
+- project-driven scene loading through `.hproj`
+- `Scene View` / `Game View` / `Play-Stop` editor workflow
+- asset-root-constrained scene and content browser flows
+- runtime scene isolation through `Scene::Copy`
+- early 3D rendering components and scene-collected render data
+- C# scripting through Mono with editor field editing and assembly reload
 
-<ins>**1. Downloading the repository:**</ins>
+## Current Status
 
-Start by cloning the repository with `git clone --recursive https://github.com/TheCherno/Hazel`.
+The phase-1 editor and asset-flow rebuild is in place:
 
-If the repository was cloned non-recursively previously, use `git submodule update --init` to clone the necessary submodules.
+- `OpenProject / SaveProject`
+- `OpenScene / SaveScene / SaveSceneAs`
+- project `StartScene` loading
+- content browser asset operations constrained to the active asset directory
+- runtime/editor scene separation on `Play / Stop`
 
-<ins>**2. Configuring the dependencies:**</ins>
+The repo also contains the in-progress phase-2 3D chain:
 
-1. Run the [Setup.bat](https://github.com/TheCherno/Hazel/blob/master/scripts/Setup.bat) file found in `scripts` folder. This will download the required prerequisites for the project if they are not present yet.
-2. One prerequisite is the Vulkan SDK. If it is not installed, the script will execute the `VulkanSDK.exe` file, and will prompt the user to install the SDK.
-3. After installation, run the [Setup.bat](https://github.com/TheCherno/Hazel/blob/master/scripts/Setup.bat) file again. If the Vulkan SDK is installed properly, it will then download the Vulkan SDK Debug libraries. (This may take a longer amount of time)
-4. After downloading and unzipping the files, the [Win-GenProjects.bat](https://github.com/TheCherno/Hazel/blob/master/scripts/Win-GenProjects.bat) script file will get executed automatically, which will then generate a Visual Studio solution file for user's usage.
+- `MeshRendererComponent`
+- `DirectionalLightComponent`
+- `PointLightComponent`
+- `SkyboxComponent`
+- scene-driven 3D frame collection and rendering scaffolding
 
-If changes are made, or if you want to regenerate project files, rerun the [Win-GenProjects.bat](https://github.com/TheCherno/Hazel/blob/master/scripts/Win-GenProjects.bat) script file found in `scripts` folder.
+## Repository Layout
 
-***
+- `Hazel/`
+  Engine runtime, renderer, scene system, project system, scripting bridge
+- `Hazelnut/`
+  Editor application, panels, default project, scenes, script assets
+- `Hazel-ScriptCore/`
+  Managed C# API surface exposed to gameplay/editor scripts
+- `Sandbox/`
+  Original Hazel sample runtime app
 
-## The Plan
-The plan for Hazel is two-fold: to create a powerful 3D engine, but also to serve as an education tool for teaching game engine design and architecture. Because of this the development inside this repository is rather slow, since everything has to be taught and implemented on-camera. There is a much more advanced version of the engine in a private repository called `Hazel-dev`, accessible to supporters on [Patreon](https://patreon.com/thecherno). The plan for this project is to mostly take already implemented code from the `Hazel-dev` repository and integrate it into this one, done within videos and supported by explanations.
+## Main Editor Flow
 
-### Main features to come:
-- Fast 2D rendering (UI, particles, sprites, etc.)
-- High-fidelity Physically-Based 3D rendering (this will be expanded later, 2D to come first)
-- Support for Mac, Linux, Android and iOS
-    - Native rendering API support (DirectX, Vulkan, Metal)
-- Fully featured viewer and editor applications
-- Fully scripted interaction and behavior
-- Integrated 3rd party 2D and 3D physics engine
-- Procedural terrain and world generation
-- Artificial Intelligence
-- Audio system
+Open the rebuilt editor:
 
+```powershell
+E:\engine\Hazel_rebuild\bin\Debug-windows-x86_64\Hazelnut\Hazelnut.exe
+```
 
-## Short term goals :
-*Note: this is subject to change at any time! Follow the roadmap over at [hazelengine.com/roadmap](http://hazelengine.com/roadmap).*
+Key behaviors in the current build:
 
-By the end 2020, we want to make a game using the Hazel game engine. Not like the time I made a game in one hour using the engine, but this time by using the proper tools that would be required to make a game with Hazel. This means we need to add a full 2D workflow:
+- the editor resolves its working directory automatically so shader paths work when launched from the build output folder
+- startup scene comes from `Hazelnut/Hazelnut.hproj`
+- scene files are expected to live under the active project asset directory
+- `Game View` previews the primary camera output
+- `Play` creates a runtime copy of the editor scene instead of mutating the edit scene directly
 
-- Design the game scene by using Hazelnut, the Hazel editor,
-- Test the game inside Hazelnut, including the ability to save/load the created game,
-- Load and play the game inside Sandbox.
+## Building
 
-We want everyone to be able to play the game on all desktop platforms (Windows, Mac and Linux). When this is implemented, another attempt at the "Creating a game in one hour using Hazel" will be made to see how far the engine has become.
+Recommended environment:
 
-[![Twitter](https://img.shields.io/badge/%40thecherno--blue.svg?style=social&logo=Twitter)](https://twitter.com/thecherno)
-[![Instagram](https://img.shields.io/badge/thecherno--red.svg?style=social&logo=Instagram)](https://www.instagram.com/thecherno)
-[![Youtube](https://img.shields.io/badge/TheChernoProject--red.svg?style=social&logo=youtube)](https://www.youtube.com/user/TheChernoProject)
-[![Discord](https://img.shields.io/badge/TheCherno%20Server--blue.svg?style=social&logo=Discord)](https://discord.gg/K2eSyQA)
-[![Patreon](https://img.shields.io/badge/%40thecherno--green.svg?style=social&logo=Patreon)](https://patreon.com/thecherno)
+- Windows
+- Visual Studio 2022
+- MSBuild 17+
+
+Build the editor in Debug:
+
+```powershell
+& 'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe' Hazelnut\Hazelnut.vcxproj /t:Build /p:Configuration=Debug /p:Platform=x64 /m
+```
+
+Build managed script core:
+
+```powershell
+& 'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe' Hazel-ScriptCore\Hazel-ScriptCore.csproj /p:Configuration=Debug /p:Platform=x64
+```
+
+Build sample gameplay scripts:
+
+```powershell
+& 'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe' Hazelnut\SandboxProject\Assets\Scripts\Sandbox.csproj /p:Configuration=Debug /p:Platform=x64
+```
+
+## Scripting
+
+Current scripting functionality exposed in this rebuild:
+
+- C# script classes bound through `ScriptComponent`
+- `OnCreate()` / `OnUpdate(float ts)` lifecycle
+- public field reflection and scene serialization
+- editor-side field editing in the inspector
+- `Ctrl + R` assembly reload in the editor
+- entity lookup and basic component queries from managed code
+
+The sample script project lives in:
+
+- `Hazelnut/SandboxProject/Assets/Scripts`
+
+Runtime script binaries are loaded from:
+
+- `Hazelnut/assets/Scripts/Binaries`
+
+## Notes
+
+- This is not a clean mirror of upstream Hazel anymore; it is a rebuilt derivative work for editor and engine experimentation.
+- Debug builds currently avoid depending on the Vulkan shader compile chain and use the OpenGL shader path for the rebuilt editor flow.
+- Some generated/local files such as editor layout, script intermediates, and compiled binaries should remain untracked unless intentionally versioned.

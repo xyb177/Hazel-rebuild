@@ -5,6 +5,7 @@ Intermediates/
 
 # Hazel files
 *.log
+*.pdb
 
 # Visual Studio files and folder
 .vs/
@@ -18,3 +19,9 @@ Intermediates/
 Hazel/vendor/VulkanSDK
 Hazelnut/assets/cache
 scripts/__pycache__
+Hazelnut/Resources/Scripts/Intermediates/
+Hazelnut/Resources/Scripts/*.pdb
+Hazelnut/SandboxProject/Assets/Scripts/Intermediates/
+Hazelnut/SandboxProject/Assets/Scripts/Binaries/
+Hazelnut/imgui.ini
+assets/

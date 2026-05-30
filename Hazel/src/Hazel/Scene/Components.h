@@ -2,8 +2,8 @@
 
 #include "SceneCamera.h"
 #include "Hazel/Core/UUID.h"
-#include "Hazel/Renderer/Texture.h"
 #include "Hazel/Renderer/Font.h"
+#include "Hazel/Renderer/Texture.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -74,14 +74,57 @@ namespace Hazel {
 		CircleRendererComponent(const CircleRendererComponent&) = default;
 	};
 
+	struct MeshRendererComponent
+	{
+		std::string MeshAsset;
+		std::string MaterialAsset;
+		glm::vec4 TintColor{ 0.85f, 0.85f, 0.85f, 1.0f };
+		bool CastShadows = true;
+		bool ReceiveShadows = true;
+
+		MeshRendererComponent() = default;
+		MeshRendererComponent(const MeshRendererComponent&) = default;
+	};
+
 	struct CameraComponent
 	{
 		SceneCamera Camera;
-		bool Primary = true; // TODO: think about moving to Scene
+		bool Primary = true;
 		bool FixedAspectRatio = false;
+		bool PerspectiveProjection = false;
 
 		CameraComponent() = default;
 		CameraComponent(const CameraComponent&) = default;
+	};
+
+	struct DirectionalLightComponent
+	{
+		glm::vec3 Direction = { -0.35f, -1.0f, -0.15f };
+		glm::vec4 Color = { 1.0f, 0.98f, 0.92f, 1.0f };
+		float Intensity = 1.0f;
+		bool CastShadows = true;
+
+		DirectionalLightComponent() = default;
+		DirectionalLightComponent(const DirectionalLightComponent&) = default;
+	};
+
+	struct PointLightComponent
+	{
+		glm::vec4 Color = { 1.0f, 0.92f, 0.78f, 1.0f };
+		float Intensity = 1.0f;
+		float Range = 8.0f;
+
+		PointLightComponent() = default;
+		PointLightComponent(const PointLightComponent&) = default;
+	};
+
+	struct SkyboxComponent
+	{
+		std::string CubemapAsset;
+		float Exposure = 1.0f;
+
+		SkyboxComponent() = default;
+		SkyboxComponent(const SkyboxComponent&) = default;
 	};
 
 	struct ScriptComponent
@@ -92,7 +135,6 @@ namespace Hazel {
 		ScriptComponent(const ScriptComponent&) = default;
 	};
 
-	// Forward declaration
 	class ScriptableEntity;
 
 	struct NativeScriptComponent
@@ -110,15 +152,11 @@ namespace Hazel {
 		}
 	};
 
-	// Physics
-
 	struct Rigidbody2DComponent
 	{
 		enum class BodyType { Static = 0, Dynamic, Kinematic };
 		BodyType Type = BodyType::Static;
 		bool FixedRotation = false;
-
-		// Storage for runtime
 		void* RuntimeBody = nullptr;
 
 		Rigidbody2DComponent() = default;
@@ -129,14 +167,10 @@ namespace Hazel {
 	{
 		glm::vec2 Offset = { 0.0f, 0.0f };
 		glm::vec2 Size = { 0.5f, 0.5f };
-
-		// TODO(Yan): move into physics material in the future maybe
 		float Density = 1.0f;
 		float Friction = 0.5f;
 		float Restitution = 0.0f;
 		float RestitutionThreshold = 0.5f;
-
-		// Storage for runtime
 		void* RuntimeFixture = nullptr;
 
 		BoxCollider2DComponent() = default;
@@ -147,18 +181,26 @@ namespace Hazel {
 	{
 		glm::vec2 Offset = { 0.0f, 0.0f };
 		float Radius = 0.5f;
-
-		// TODO(Yan): move into physics material in the future maybe
 		float Density = 1.0f;
 		float Friction = 0.5f;
 		float Restitution = 0.0f;
 		float RestitutionThreshold = 0.5f;
-
-		// Storage for runtime
 		void* RuntimeFixture = nullptr;
 
 		CircleCollider2DComponent() = default;
 		CircleCollider2DComponent(const CircleCollider2DComponent&) = default;
+	};
+
+	struct RenderFeatureBridgeComponent
+	{
+		bool EnableShadows = false;
+		bool EnableBloom = false;
+		bool EnableSkybox = false;
+		bool EnableWater = false;
+		std::string ExternalProfile = "None";
+
+		RenderFeatureBridgeComponent() = default;
+		RenderFeatureBridgeComponent(const RenderFeatureBridgeComponent&) = default;
 	};
 
 	struct TextComponent
@@ -175,10 +217,9 @@ namespace Hazel {
 	{
 	};
 
-	using AllComponents = 
-		ComponentGroup<TransformComponent, SpriteRendererComponent,
-			CircleRendererComponent, CameraComponent, ScriptComponent,
-			NativeScriptComponent, Rigidbody2DComponent, BoxCollider2DComponent,
-			CircleCollider2DComponent, TextComponent>;
-
+	using AllComponents =
+		ComponentGroup<TransformComponent, SpriteRendererComponent, CircleRendererComponent,
+			MeshRendererComponent, CameraComponent, DirectionalLightComponent, PointLightComponent,
+			SkyboxComponent, ScriptComponent, NativeScriptComponent, Rigidbody2DComponent,
+			BoxCollider2DComponent, CircleCollider2DComponent, RenderFeatureBridgeComponent, TextComponent>;
 }

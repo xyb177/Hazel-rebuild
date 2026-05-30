@@ -59,8 +59,16 @@ namespace Hazel {
 		return speed;
 	}
 
+	float EditorCamera::MoveSpeed() const
+	{
+		const float distanceFactor = std::max(m_Distance * 0.35f, 2.0f);
+		return std::min(distanceFactor, 40.0f);
+	}
+
 	void EditorCamera::OnUpdate(Timestep ts)
 	{
+		KeyboardMove(ts);
+
 		if (Input::IsKeyPressed(Key::LeftAlt))
 		{
 			const glm::vec2& mouse{ Input::GetMouseX(), Input::GetMouseY() };
@@ -82,6 +90,13 @@ namespace Hazel {
 	{
 		EventDispatcher dispatcher(e);
 		dispatcher.Dispatch<MouseScrolledEvent>(HZ_BIND_EVENT_FN(EditorCamera::OnMouseScroll));
+	}
+
+	void EditorCamera::Focus(const glm::vec3& focalPoint, float distance)
+	{
+		m_FocalPoint = focalPoint;
+		m_Distance = std::max(distance, 1.0f);
+		UpdateView();
 	}
 
 	bool EditorCamera::OnMouseScroll(MouseScrolledEvent& e)
@@ -114,6 +129,31 @@ namespace Hazel {
 			m_FocalPoint += GetForwardDirection();
 			m_Distance = 1.0f;
 		}
+	}
+
+	void EditorCamera::KeyboardMove(Timestep ts)
+	{
+		glm::vec3 moveDirection(0.0f);
+
+		if (Input::IsKeyPressed(Key::Up))
+			moveDirection += GetForwardDirection();
+		if (Input::IsKeyPressed(Key::Down))
+			moveDirection -= GetForwardDirection();
+		if (Input::IsKeyPressed(Key::Right))
+			moveDirection += GetRightDirection();
+		if (Input::IsKeyPressed(Key::Left))
+			moveDirection -= GetRightDirection();
+		if (Input::IsKeyPressed(Key::PageUp))
+			moveDirection += glm::vec3(0.0f, 1.0f, 0.0f);
+		if (Input::IsKeyPressed(Key::PageDown))
+			moveDirection -= glm::vec3(0.0f, 1.0f, 0.0f);
+
+		if (glm::length(moveDirection) <= 0.0001f)
+			return;
+
+		moveDirection = glm::normalize(moveDirection);
+		const float speedMultiplier = Input::IsKeyPressed(Key::LeftShift) || Input::IsKeyPressed(Key::RightShift) ? 2.5f : 1.0f;
+		m_FocalPoint += moveDirection * MoveSpeed() * speedMultiplier * (float)ts;
 	}
 
 	glm::vec3 EditorCamera::GetUpDirection() const

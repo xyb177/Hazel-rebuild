@@ -40,7 +40,20 @@ namespace Hazel {
 		}
 
 		template<typename T>
+		const T& GetComponent() const
+		{
+			HZ_CORE_ASSERT(HasComponent<T>(), "Entity does not have component!");
+			return m_Scene->m_Registry.get<T>(m_EntityHandle);
+		}
+
+		template<typename T>
 		bool HasComponent()
+		{
+			return m_Scene->m_Registry.has<T>(m_EntityHandle);
+		}
+
+		template<typename T>
+		bool HasComponent() const
 		{
 			return m_Scene->m_Registry.has<T>(m_EntityHandle);
 		}
@@ -56,8 +69,8 @@ namespace Hazel {
 		operator entt::entity() const { return m_EntityHandle; }
 		operator uint32_t() const { return (uint32_t)m_EntityHandle; }
 
-		UUID GetUUID() { return GetComponent<IDComponent>().ID; }
-		const std::string& GetName() { return GetComponent<TagComponent>().Tag; }
+		UUID GetUUID() const { return GetComponent<IDComponent>().ID; }
+		const std::string& GetName() const { return GetComponent<TagComponent>().Tag; }
 
 		bool operator==(const Entity& other) const
 		{
