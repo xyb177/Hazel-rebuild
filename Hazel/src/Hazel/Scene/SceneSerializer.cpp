@@ -314,6 +314,19 @@ namespace Hazel {
 				out << YAML::Key << "MeshAsset" << YAML::Value << ToAssetStoredPath(mrc.MeshAsset);
 				out << YAML::Key << "MaterialAsset" << YAML::Value << ToAssetStoredPath(mrc.MaterialAsset);
 				out << YAML::Key << "TintColor" << YAML::Value << mrc.TintColor;
+				out << YAML::Key << "AlbedoTextureAsset" << YAML::Value << ToAssetStoredPath(mrc.AlbedoTextureAsset);
+				out << YAML::Key << "NormalTextureAsset" << YAML::Value << ToAssetStoredPath(mrc.NormalTextureAsset);
+				out << YAML::Key << "SpecularTextureAsset" << YAML::Value << ToAssetStoredPath(mrc.SpecularTextureAsset);
+				out << YAML::Key << "EnvironmentMapAsset" << YAML::Value << ToAssetStoredPath(mrc.EnvironmentMapAsset);
+				out << YAML::Key << "ShineDamper" << YAML::Value << mrc.ShineDamper;
+				out << YAML::Key << "Reflectivity" << YAML::Value << mrc.Reflectivity;
+				out << YAML::Key << "EnvironmentStrength" << YAML::Value << mrc.EnvironmentStrength;
+				out << YAML::Key << "UseTexture" << YAML::Value << mrc.UseTexture;
+				out << YAML::Key << "UseNormalMap" << YAML::Value << mrc.UseNormalMap;
+				out << YAML::Key << "UseSpecularMap" << YAML::Value << mrc.UseSpecularMap;
+				out << YAML::Key << "UseEnvironmentMap" << YAML::Value << mrc.UseEnvironmentMap;
+				out << YAML::Key << "Transparent" << YAML::Value << mrc.Transparent;
+				out << YAML::Key << "FakeLighting" << YAML::Value << mrc.FakeLighting;
 				out << YAML::Key << "CastShadows" << YAML::Value << mrc.CastShadows;
 				out << YAML::Key << "ReceiveShadows" << YAML::Value << mrc.ReceiveShadows;
 				out << YAML::EndMap;
@@ -326,6 +339,11 @@ namespace Hazel {
 				out << YAML::Key << "Direction" << YAML::Value << light.Direction;
 				out << YAML::Key << "Color" << YAML::Value << light.Color;
 				out << YAML::Key << "Intensity" << YAML::Value << light.Intensity;
+				out << YAML::Key << "ShadowDistance" << YAML::Value << light.ShadowDistance;
+				out << YAML::Key << "ShadowBias" << YAML::Value << light.ShadowBias;
+				out << YAML::Key << "ShadowNormalBias" << YAML::Value << light.ShadowNormalBias;
+				out << YAML::Key << "ShadowSoftness" << YAML::Value << light.ShadowSoftness;
+				out << YAML::Key << "ShadowPCFSamples" << YAML::Value << light.ShadowPCFSamples;
 				out << YAML::Key << "CastShadows" << YAML::Value << light.CastShadows;
 				out << YAML::EndMap;
 			}
@@ -346,6 +364,105 @@ namespace Hazel {
 				out << YAML::Key << "SkyboxComponent" << YAML::Value << YAML::BeginMap;
 				out << YAML::Key << "CubemapAsset" << YAML::Value << ToAssetStoredPath(skybox.CubemapAsset);
 				out << YAML::Key << "Exposure" << YAML::Value << skybox.Exposure;
+				out << YAML::Key << "Rotation" << YAML::Value << skybox.Rotation;
+				out << YAML::Key << "DayNightBlend" << YAML::Value << skybox.DayNightBlend;
+				out << YAML::Key << "ZenithColor" << YAML::Value << skybox.ZenithColor;
+				out << YAML::Key << "HorizonColor" << YAML::Value << skybox.HorizonColor;
+				out << YAML::Key << "GroundColor" << YAML::Value << skybox.GroundColor;
+				out << YAML::Key << "FogColor" << YAML::Value << skybox.FogColor;
+				out << YAML::EndMap;
+			}
+
+			if (entity.HasComponent<WaterComponent>())
+			{
+				auto& water = entity.GetComponent<WaterComponent>();
+				out << YAML::Key << "WaterComponent" << YAML::Value << YAML::BeginMap;
+				out << YAML::Key << "Size" << YAML::Value << water.Size;
+				out << YAML::Key << "Height" << YAML::Value << water.Height;
+				out << YAML::Key << "WaveStrength" << YAML::Value << water.WaveStrength;
+				out << YAML::Key << "WaveSpeed" << YAML::Value << water.WaveSpeed;
+				out << YAML::Key << "Reflectivity" << YAML::Value << water.Reflectivity;
+				out << YAML::Key << "FresnelPower" << YAML::Value << water.FresnelPower;
+				out << YAML::Key << "ShallowColor" << YAML::Value << water.ShallowColor;
+				out << YAML::Key << "DeepColor" << YAML::Value << water.DeepColor;
+				out << YAML::Key << "DUDVMapAsset" << YAML::Value << ToAssetStoredPath(water.DUDVMapAsset);
+				out << YAML::Key << "NormalMapAsset" << YAML::Value << ToAssetStoredPath(water.NormalMapAsset);
+				out << YAML::EndMap;
+			}
+
+			if (entity.HasComponent<TerrainComponent>())
+			{
+				auto& terrain = entity.GetComponent<TerrainComponent>();
+				out << YAML::Key << "TerrainComponent" << YAML::Value << YAML::BeginMap;
+				out << YAML::Key << "WorldSize" << YAML::Value << terrain.WorldSize;
+				out << YAML::Key << "HeightRange" << YAML::Value << terrain.HeightRange;
+				out << YAML::Key << "Tiling" << YAML::Value << terrain.Tiling;
+				out << YAML::Key << "TintColor" << YAML::Value << terrain.TintColor;
+				out << YAML::Key << "HeightmapAsset" << YAML::Value << ToAssetStoredPath(terrain.HeightmapAsset);
+				out << YAML::Key << "BlendMapAsset" << YAML::Value << ToAssetStoredPath(terrain.BlendMapAsset);
+				out << YAML::Key << "BackgroundTextureAsset" << YAML::Value << ToAssetStoredPath(terrain.BackgroundTextureAsset);
+				out << YAML::Key << "RTextureAsset" << YAML::Value << ToAssetStoredPath(terrain.RTextureAsset);
+				out << YAML::Key << "GTextureAsset" << YAML::Value << ToAssetStoredPath(terrain.GTextureAsset);
+				out << YAML::Key << "BTextureAsset" << YAML::Value << ToAssetStoredPath(terrain.BTextureAsset);
+				out << YAML::Key << "CastShadows" << YAML::Value << terrain.CastShadows;
+				out << YAML::Key << "ReceiveShadows" << YAML::Value << terrain.ReceiveShadows;
+				out << YAML::EndMap;
+			}
+
+			if (entity.HasComponent<ParticleEmitterComponent>())
+			{
+				auto& emitter = entity.GetComponent<ParticleEmitterComponent>();
+				out << YAML::Key << "ParticleEmitterComponent" << YAML::Value << YAML::BeginMap;
+				out << YAML::Key << "Velocity" << YAML::Value << emitter.Velocity;
+				out << YAML::Key << "VelocityRandomness" << YAML::Value << emitter.VelocityRandomness;
+				out << YAML::Key << "StartColor" << YAML::Value << emitter.StartColor;
+				out << YAML::Key << "EndColor" << YAML::Value << emitter.EndColor;
+				out << YAML::Key << "SpawnRate" << YAML::Value << emitter.SpawnRate;
+				out << YAML::Key << "Lifetime" << YAML::Value << emitter.Lifetime;
+				out << YAML::Key << "SizeBegin" << YAML::Value << emitter.SizeBegin;
+				out << YAML::Key << "SizeEnd" << YAML::Value << emitter.SizeEnd;
+				out << YAML::Key << "Gravity" << YAML::Value << emitter.Gravity;
+				out << YAML::Key << "MaxParticles" << YAML::Value << emitter.MaxParticles;
+				out << YAML::Key << "TextureAsset" << YAML::Value << ToAssetStoredPath(emitter.TextureAsset);
+				out << YAML::Key << "Looping" << YAML::Value << emitter.Looping;
+				out << YAML::EndMap;
+			}
+
+			if (entity.HasComponent<FogComponent>())
+			{
+				auto& fog = entity.GetComponent<FogComponent>();
+				out << YAML::Key << "FogComponent" << YAML::Value << YAML::BeginMap;
+				out << YAML::Key << "Color" << YAML::Value << fog.Color;
+				out << YAML::Key << "Density" << YAML::Value << fog.Density;
+				out << YAML::Key << "Gradient" << YAML::Value << fog.Gradient;
+				out << YAML::Key << "HeightFalloff" << YAML::Value << fog.HeightFalloff;
+				out << YAML::Key << "Enabled" << YAML::Value << fog.Enabled;
+				out << YAML::EndMap;
+			}
+
+			if (entity.HasComponent<PostProcessVolumeComponent>())
+			{
+				auto& post = entity.GetComponent<PostProcessVolumeComponent>();
+				out << YAML::Key << "PostProcessVolumeComponent" << YAML::Value << YAML::BeginMap;
+				out << YAML::Key << "Exposure" << YAML::Value << post.Exposure;
+				out << YAML::Key << "BloomThreshold" << YAML::Value << post.BloomThreshold;
+				out << YAML::Key << "BloomIntensity" << YAML::Value << post.BloomIntensity;
+				out << YAML::Key << "Contrast" << YAML::Value << post.Contrast;
+				out << YAML::Key << "Saturation" << YAML::Value << post.Saturation;
+				out << YAML::Key << "EnableHDR" << YAML::Value << post.EnableHDR;
+				out << YAML::Key << "EnableBloom" << YAML::Value << post.EnableBloom;
+				out << YAML::Key << "EnableToneMapping" << YAML::Value << post.EnableToneMapping;
+				out << YAML::EndMap;
+			}
+
+			if (entity.HasComponent<EnvironmentProbeComponent>())
+			{
+				auto& probe = entity.GetComponent<EnvironmentProbeComponent>();
+				out << YAML::Key << "EnvironmentProbeComponent" << YAML::Value << YAML::BeginMap;
+				out << YAML::Key << "CubemapAsset" << YAML::Value << ToAssetStoredPath(probe.CubemapAsset);
+				out << YAML::Key << "Intensity" << YAML::Value << probe.Intensity;
+				out << YAML::Key << "Radius" << YAML::Value << probe.Radius;
+				out << YAML::Key << "Infinite" << YAML::Value << probe.Infinite;
 				out << YAML::EndMap;
 			}
 
@@ -392,6 +509,10 @@ namespace Hazel {
 				out << YAML::Key << "EnableBloom" << YAML::Value << bridge.EnableBloom;
 				out << YAML::Key << "EnableSkybox" << YAML::Value << bridge.EnableSkybox;
 				out << YAML::Key << "EnableWater" << YAML::Value << bridge.EnableWater;
+				out << YAML::Key << "EnableFog" << YAML::Value << bridge.EnableFog;
+				out << YAML::Key << "EnableTerrain" << YAML::Value << bridge.EnableTerrain;
+				out << YAML::Key << "EnableParticles" << YAML::Value << bridge.EnableParticles;
+				out << YAML::Key << "EnableEnvironment" << YAML::Value << bridge.EnableEnvironment;
 				out << YAML::Key << "ExternalProfile" << YAML::Value << bridge.ExternalProfile;
 				out << YAML::EndMap;
 			}
@@ -608,6 +729,32 @@ namespace Hazel {
 				if (auto materialAsset = meshRendererComponent["MaterialAsset"])
 					mrc.MaterialAsset = ToAssetStoredPath(materialAsset.as<std::string>());
 				mrc.TintColor = meshRendererComponent["TintColor"].as<glm::vec4>();
+				if (auto albedoTextureAsset = meshRendererComponent["AlbedoTextureAsset"])
+					mrc.AlbedoTextureAsset = ToAssetStoredPath(albedoTextureAsset.as<std::string>());
+				if (auto normalTextureAsset = meshRendererComponent["NormalTextureAsset"])
+					mrc.NormalTextureAsset = ToAssetStoredPath(normalTextureAsset.as<std::string>());
+				if (auto specularTextureAsset = meshRendererComponent["SpecularTextureAsset"])
+					mrc.SpecularTextureAsset = ToAssetStoredPath(specularTextureAsset.as<std::string>());
+				if (auto environmentMapAsset = meshRendererComponent["EnvironmentMapAsset"])
+					mrc.EnvironmentMapAsset = ToAssetStoredPath(environmentMapAsset.as<std::string>());
+				if (auto shineDamper = meshRendererComponent["ShineDamper"])
+					mrc.ShineDamper = shineDamper.as<float>();
+				if (auto reflectivity = meshRendererComponent["Reflectivity"])
+					mrc.Reflectivity = reflectivity.as<float>();
+				if (auto environmentStrength = meshRendererComponent["EnvironmentStrength"])
+					mrc.EnvironmentStrength = environmentStrength.as<float>();
+				if (auto useTexture = meshRendererComponent["UseTexture"])
+					mrc.UseTexture = useTexture.as<bool>();
+				if (auto useNormalMap = meshRendererComponent["UseNormalMap"])
+					mrc.UseNormalMap = useNormalMap.as<bool>();
+				if (auto useSpecularMap = meshRendererComponent["UseSpecularMap"])
+					mrc.UseSpecularMap = useSpecularMap.as<bool>();
+				if (auto useEnvironmentMap = meshRendererComponent["UseEnvironmentMap"])
+					mrc.UseEnvironmentMap = useEnvironmentMap.as<bool>();
+				if (auto transparent = meshRendererComponent["Transparent"])
+					mrc.Transparent = transparent.as<bool>();
+				if (auto fakeLighting = meshRendererComponent["FakeLighting"])
+					mrc.FakeLighting = fakeLighting.as<bool>();
 				mrc.CastShadows = meshRendererComponent["CastShadows"].as<bool>();
 				mrc.ReceiveShadows = meshRendererComponent["ReceiveShadows"].as<bool>();
 			}
@@ -619,6 +766,16 @@ namespace Hazel {
 				light.Direction = directionalLightComponent["Direction"].as<glm::vec3>();
 				light.Color = directionalLightComponent["Color"].as<glm::vec4>();
 				light.Intensity = directionalLightComponent["Intensity"].as<float>();
+				if (auto shadowDistance = directionalLightComponent["ShadowDistance"])
+					light.ShadowDistance = shadowDistance.as<float>();
+				if (auto shadowBias = directionalLightComponent["ShadowBias"])
+					light.ShadowBias = shadowBias.as<float>();
+				if (auto shadowNormalBias = directionalLightComponent["ShadowNormalBias"])
+					light.ShadowNormalBias = shadowNormalBias.as<float>();
+				if (auto shadowSoftness = directionalLightComponent["ShadowSoftness"])
+					light.ShadowSoftness = shadowSoftness.as<float>();
+				if (auto shadowPCFSamples = directionalLightComponent["ShadowPCFSamples"])
+					light.ShadowPCFSamples = shadowPCFSamples.as<int>();
 				light.CastShadows = directionalLightComponent["CastShadows"].as<bool>();
 			}
 
@@ -638,6 +795,121 @@ namespace Hazel {
 				if (auto cubemapAsset = skyboxComponent["CubemapAsset"])
 					skybox.CubemapAsset = ToAssetStoredPath(cubemapAsset.as<std::string>());
 				skybox.Exposure = skyboxComponent["Exposure"].as<float>();
+				if (auto rotation = skyboxComponent["Rotation"])
+					skybox.Rotation = rotation.as<float>();
+				if (auto dayNightBlend = skyboxComponent["DayNightBlend"])
+					skybox.DayNightBlend = dayNightBlend.as<float>();
+				if (auto zenithColor = skyboxComponent["ZenithColor"])
+					skybox.ZenithColor = zenithColor.as<glm::vec3>();
+				if (auto horizonColor = skyboxComponent["HorizonColor"])
+					skybox.HorizonColor = horizonColor.as<glm::vec3>();
+				if (auto groundColor = skyboxComponent["GroundColor"])
+					skybox.GroundColor = groundColor.as<glm::vec3>();
+				if (auto fogColor = skyboxComponent["FogColor"])
+					skybox.FogColor = fogColor.as<glm::vec3>();
+			}
+
+			auto waterComponent = entityNode["WaterComponent"];
+			if (waterComponent)
+			{
+				auto& water = deserializedEntity.AddComponent<WaterComponent>();
+				water.Size = waterComponent["Size"].as<glm::vec2>();
+				water.Height = waterComponent["Height"].as<float>();
+				water.WaveStrength = waterComponent["WaveStrength"].as<float>();
+				water.WaveSpeed = waterComponent["WaveSpeed"].as<float>();
+				water.Reflectivity = waterComponent["Reflectivity"].as<float>();
+				water.FresnelPower = waterComponent["FresnelPower"].as<float>();
+				water.ShallowColor = waterComponent["ShallowColor"].as<glm::vec4>();
+				water.DeepColor = waterComponent["DeepColor"].as<glm::vec4>();
+				if (auto dudv = waterComponent["DUDVMapAsset"])
+					water.DUDVMapAsset = ToAssetStoredPath(dudv.as<std::string>());
+				if (auto normal = waterComponent["NormalMapAsset"])
+					water.NormalMapAsset = ToAssetStoredPath(normal.as<std::string>());
+			}
+
+			auto terrainComponent = entityNode["TerrainComponent"];
+			if (terrainComponent)
+			{
+				auto& terrain = deserializedEntity.AddComponent<TerrainComponent>();
+				terrain.WorldSize = terrainComponent["WorldSize"].as<glm::vec2>();
+				terrain.HeightRange = terrainComponent["HeightRange"].as<glm::vec2>();
+				terrain.Tiling = terrainComponent["Tiling"].as<float>();
+				terrain.TintColor = terrainComponent["TintColor"].as<glm::vec4>();
+				if (auto value = terrainComponent["HeightmapAsset"])
+					terrain.HeightmapAsset = ToAssetStoredPath(value.as<std::string>());
+				if (auto value = terrainComponent["BlendMapAsset"])
+					terrain.BlendMapAsset = ToAssetStoredPath(value.as<std::string>());
+				if (auto value = terrainComponent["BackgroundTextureAsset"])
+					terrain.BackgroundTextureAsset = ToAssetStoredPath(value.as<std::string>());
+				if (auto value = terrainComponent["RTextureAsset"])
+					terrain.RTextureAsset = ToAssetStoredPath(value.as<std::string>());
+				if (auto value = terrainComponent["GTextureAsset"])
+					terrain.GTextureAsset = ToAssetStoredPath(value.as<std::string>());
+				if (auto value = terrainComponent["BTextureAsset"])
+					terrain.BTextureAsset = ToAssetStoredPath(value.as<std::string>());
+				if (auto value = terrainComponent["CastShadows"])
+					terrain.CastShadows = value.as<bool>();
+				if (auto value = terrainComponent["ReceiveShadows"])
+					terrain.ReceiveShadows = value.as<bool>();
+			}
+
+			auto particleEmitterComponent = entityNode["ParticleEmitterComponent"];
+			if (particleEmitterComponent)
+			{
+				auto& emitter = deserializedEntity.AddComponent<ParticleEmitterComponent>();
+				emitter.Velocity = particleEmitterComponent["Velocity"].as<glm::vec3>();
+				emitter.VelocityRandomness = particleEmitterComponent["VelocityRandomness"].as<glm::vec3>();
+				emitter.StartColor = particleEmitterComponent["StartColor"].as<glm::vec4>();
+				emitter.EndColor = particleEmitterComponent["EndColor"].as<glm::vec4>();
+				emitter.SpawnRate = particleEmitterComponent["SpawnRate"].as<float>();
+				emitter.Lifetime = particleEmitterComponent["Lifetime"].as<float>();
+				emitter.SizeBegin = particleEmitterComponent["SizeBegin"].as<float>();
+				emitter.SizeEnd = particleEmitterComponent["SizeEnd"].as<float>();
+				emitter.Gravity = particleEmitterComponent["Gravity"].as<float>();
+				emitter.MaxParticles = particleEmitterComponent["MaxParticles"].as<uint32_t>();
+				if (auto textureAsset = particleEmitterComponent["TextureAsset"])
+					emitter.TextureAsset = ToAssetStoredPath(textureAsset.as<std::string>());
+				if (auto looping = particleEmitterComponent["Looping"])
+					emitter.Looping = looping.as<bool>();
+			}
+
+			auto fogComponent = entityNode["FogComponent"];
+			if (fogComponent)
+			{
+				auto& fog = deserializedEntity.AddComponent<FogComponent>();
+				fog.Color = fogComponent["Color"].as<glm::vec4>();
+				fog.Density = fogComponent["Density"].as<float>();
+				fog.Gradient = fogComponent["Gradient"].as<float>();
+				if (auto heightFalloff = fogComponent["HeightFalloff"])
+					fog.HeightFalloff = heightFalloff.as<float>();
+				if (auto enabled = fogComponent["Enabled"])
+					fog.Enabled = enabled.as<bool>();
+			}
+
+			auto postProcessVolumeComponent = entityNode["PostProcessVolumeComponent"];
+			if (postProcessVolumeComponent)
+			{
+				auto& post = deserializedEntity.AddComponent<PostProcessVolumeComponent>();
+				post.Exposure = postProcessVolumeComponent["Exposure"].as<float>();
+				post.BloomThreshold = postProcessVolumeComponent["BloomThreshold"].as<float>();
+				post.BloomIntensity = postProcessVolumeComponent["BloomIntensity"].as<float>();
+				post.Contrast = postProcessVolumeComponent["Contrast"].as<float>();
+				post.Saturation = postProcessVolumeComponent["Saturation"].as<float>();
+				post.EnableHDR = postProcessVolumeComponent["EnableHDR"].as<bool>();
+				post.EnableBloom = postProcessVolumeComponent["EnableBloom"].as<bool>();
+				post.EnableToneMapping = postProcessVolumeComponent["EnableToneMapping"].as<bool>();
+			}
+
+			auto environmentProbeComponent = entityNode["EnvironmentProbeComponent"];
+			if (environmentProbeComponent)
+			{
+				auto& probe = deserializedEntity.AddComponent<EnvironmentProbeComponent>();
+				if (auto cubemapAsset = environmentProbeComponent["CubemapAsset"])
+					probe.CubemapAsset = ToAssetStoredPath(cubemapAsset.as<std::string>());
+				probe.Intensity = environmentProbeComponent["Intensity"].as<float>();
+				probe.Radius = environmentProbeComponent["Radius"].as<float>();
+				if (auto infinite = environmentProbeComponent["Infinite"])
+					probe.Infinite = infinite.as<bool>();
 			}
 
 			auto rigidbody2DComponent = entityNode["Rigidbody2DComponent"];
@@ -680,6 +952,14 @@ namespace Hazel {
 				bridge.EnableBloom = renderFeatureBridgeComponent["EnableBloom"].as<bool>();
 				bridge.EnableSkybox = renderFeatureBridgeComponent["EnableSkybox"].as<bool>();
 				bridge.EnableWater = renderFeatureBridgeComponent["EnableWater"].as<bool>();
+				if (auto value = renderFeatureBridgeComponent["EnableFog"])
+					bridge.EnableFog = value.as<bool>();
+				if (auto value = renderFeatureBridgeComponent["EnableTerrain"])
+					bridge.EnableTerrain = value.as<bool>();
+				if (auto value = renderFeatureBridgeComponent["EnableParticles"])
+					bridge.EnableParticles = value.as<bool>();
+				if (auto value = renderFeatureBridgeComponent["EnableEnvironment"])
+					bridge.EnableEnvironment = value.as<bool>();
 				bridge.ExternalProfile = renderFeatureBridgeComponent["ExternalProfile"].as<std::string>();
 			}
 

@@ -40,6 +40,10 @@ namespace Hazel
 			summary.HasBloom = summary.HasBloom || request.Bridge.EnableBloom;
 			summary.HasSkybox = summary.HasSkybox || request.Bridge.EnableSkybox;
 			summary.HasWater = summary.HasWater || request.Bridge.EnableWater;
+			summary.HasFog = summary.HasFog || request.Bridge.EnableFog;
+			summary.HasTerrain = summary.HasTerrain || request.Bridge.EnableTerrain;
+			summary.HasParticles = summary.HasParticles || request.Bridge.EnableParticles;
+			summary.HasEnvironment = summary.HasEnvironment || request.Bridge.EnableEnvironment;
 
 			if (!request.Bridge.ExternalProfile.empty() && request.Bridge.ExternalProfile != "None")
 			{

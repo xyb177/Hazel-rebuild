@@ -35,6 +35,7 @@ namespace Hazel
         void SaveScene();
         void SaveSceneAs();
         void OnScenePlay();
+        void OnSceneSimulate();
         void OnSceneStop();
         Entity CreateEntity(const std::string& name);
         Entity CreateCameraEntity();
@@ -46,6 +47,13 @@ namespace Hazel
         Entity CreateDirectionalLightEntity();
         Entity CreatePointLightEntity();
         Entity CreateSkyboxEntity();
+        Entity CreateWaterEntity();
+        Entity CreateTerrainEntity();
+        Entity CreateParticleEmitterEntity();
+        Entity CreateFogEntity();
+        Entity CreatePostProcessVolumeEntity();
+        Entity CreateEnvironmentProbeEntity();
+        void ConfigureDefaultPerspectiveCamera(CameraComponent& cameraComponent) const;
         void PlaceEntityInFrontOfCamera(Entity entity, float distance = 6.0f, float horizontalOffset = 0.0f);
         bool TryPlaceEntityInFrontOfPrimaryCamera(Entity entity, float distance = 6.0f, float horizontalOffset = 0.0f);
         void DrawCreateEntityMenuItems();
@@ -55,6 +63,10 @@ namespace Hazel
         void DrawSelectionOverlay();
         void DrawViewportDropTarget();
         void DrawNotificationToast();
+        bool GetSceneViewportMousePosition(glm::vec2& outViewportPosition) const;
+        bool TryGetSceneViewportRay(glm::vec3& outOrigin, glm::vec3& outDirection) const;
+        void UpdateSceneHoverState(const std::shared_ptr<Scene>& sceneViewportScene);
+        bool PlaceSelectedEntityOnHoveredTerrain(bool alignToNormal);
         void FocusSelectedEntity();
         void MarkSceneDirty();
         void MarkSceneClean();
@@ -95,6 +107,11 @@ namespace Hazel
         bool AddDefaultComponentToEntity(Entity entity, SceneHierarchyPanel::ActionType actionType);
         bool RemoveComponentFromEntity(Entity entity, SceneHierarchyPanel::ActionType actionType);
         void PushNotification(const std::string& message);
+        bool IsSelfTestRequested() const;
+        bool IsSelfTestRequested(const char* flag) const;
+        void RunStartupSelfTestIfRequested();
+        bool RunP0SelfTest();
+        bool RunP1SelfTest();
         std::filesystem::path GetProjectFilePath() const;
         std::filesystem::path GetProjectScenePath(const std::filesystem::path& scenePath) const;
         std::filesystem::path GetStartSceneAbsolutePath() const;
@@ -141,6 +158,9 @@ namespace Hazel
         glm::vec2 m_ViewportSize = { 0.0f, 0.0f };
         glm::vec2 m_GameViewportSize = { 0.0f, 0.0f };
         glm::vec2 m_ViewportBounds[2];
+        glm::vec3 m_HoveredTerrainPoint = { 0.0f, 0.0f, 0.0f };
+        glm::vec3 m_HoveredTerrainNormal = { 0.0f, 1.0f, 0.0f };
+        bool m_HasHoveredTerrainPoint = false;
 
         glm::vec4 m_SquareColor = {0.2f,0.2f, 0.8f,1.0f};
 

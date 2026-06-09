@@ -32,6 +32,12 @@ namespace Hazel {
 			AddDirectionalLightComponent,
 			AddPointLightComponent,
 			AddSkyboxComponent,
+			AddWaterComponent,
+			AddTerrainComponent,
+			AddParticleEmitterComponent,
+			AddFogComponent,
+			AddPostProcessVolumeComponent,
+			AddEnvironmentProbeComponent,
 			AddRigidbody2DComponent,
 			AddBoxCollider2DComponent,
 			AddCircleCollider2DComponent,
@@ -44,6 +50,12 @@ namespace Hazel {
 			RemoveDirectionalLightComponent,
 			RemovePointLightComponent,
 			RemoveSkyboxComponent,
+			RemoveWaterComponent,
+			RemoveTerrainComponent,
+			RemoveParticleEmitterComponent,
+			RemoveFogComponent,
+			RemovePostProcessVolumeComponent,
+			RemoveEnvironmentProbeComponent,
 			RemoveRigidbody2DComponent,
 			RemoveBoxCollider2DComponent,
 			RemoveCircleCollider2DComponent,
@@ -56,9 +68,21 @@ namespace Hazel {
 			UUID TargetEntityID = 0;
 			std::string StringValue;
 			std::string SecondaryStringValue;
+			std::string TertiaryStringValue;
+			std::string QuaternaryStringValue;
+			std::string QuintaryStringValue;
 			glm::vec4 ColorValue = glm::vec4(1.0f);
+			glm::vec4 SecondaryColorValue = glm::vec4(1.0f);
+			glm::vec2 Vec2Value = glm::vec2(0.0f);
+			glm::vec2 SecondaryVec2Value = glm::vec2(0.0f);
+			glm::vec3 Vec3Value = glm::vec3(0.0f);
+			glm::vec3 SecondaryVec3Value = glm::vec3(0.0f);
 			float FloatValue = 0.0f;
-			bool BoolValues[4] = { false, false, false, false };
+			float SecondaryFloatValue = 0.0f;
+			float TertiaryFloatValue = 0.0f;
+			float QuaternaryFloatValue = 0.0f;
+			int IntValue = 0;
+			bool BoolValues[7] = { false, false, false, false, false, false, false };
 		};
 
 		struct EditResult

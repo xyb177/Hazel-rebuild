@@ -22,6 +22,10 @@ namespace Hazel
 		bool HasBloom = false;
 		bool HasSkybox = false;
 		bool HasWater = false;
+		bool HasFog = false;
+		bool HasTerrain = false;
+		bool HasParticles = false;
+		bool HasEnvironment = false;
 		std::vector<std::string> ExternalProfiles;
 	};
 

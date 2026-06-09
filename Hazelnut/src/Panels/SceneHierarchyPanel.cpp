@@ -615,6 +615,12 @@ namespace Hazel {
 				DisplayAddComponentEntry<DirectionalLightComponent>("Directional Light");
 				DisplayAddComponentEntry<PointLightComponent>("Point Light");
 				DisplayAddComponentEntry<SkyboxComponent>("Skybox");
+				DisplayAddComponentEntry<WaterComponent>("Water");
+				DisplayAddComponentEntry<TerrainComponent>("Terrain");
+				DisplayAddComponentEntry<ParticleEmitterComponent>("Particle Emitter");
+				DisplayAddComponentEntry<FogComponent>("Fog");
+				DisplayAddComponentEntry<PostProcessVolumeComponent>("Post Process Volume");
+				DisplayAddComponentEntry<EnvironmentProbeComponent>("Environment Probe");
 				DisplayAddComponentEntry<Rigidbody2DComponent>("Rigidbody 2D");
 				DisplayAddComponentEntry<BoxCollider2DComponent>("Box Collider 2D");
 				DisplayAddComponentEntry<CircleCollider2DComponent>("Circle Collider 2D");
@@ -981,9 +987,18 @@ namespace Hazel {
 			updateAction.TargetEntityID = entity.GetUUID();
 			updateAction.StringValue = component.MeshAsset;
 			updateAction.SecondaryStringValue = component.MaterialAsset;
+			updateAction.TertiaryStringValue = component.AlbedoTextureAsset;
+			updateAction.QuaternaryStringValue = component.NormalTextureAsset;
+			updateAction.QuintaryStringValue = component.SpecularTextureAsset;
 			updateAction.ColorValue = component.TintColor;
+			updateAction.SecondaryColorValue = glm::vec4(component.Reflectivity, component.ShineDamper, component.EnvironmentStrength, 1.0f);
 			updateAction.BoolValues[0] = component.CastShadows;
 			updateAction.BoolValues[1] = component.ReceiveShadows;
+			updateAction.BoolValues[2] = component.Transparent;
+			updateAction.BoolValues[3] = component.FakeLighting;
+			updateAction.BoolValues[4] = component.UseTexture;
+			updateAction.BoolValues[5] = component.UseNormalMap;
+			updateAction.BoolValues[6] = component.UseSpecularMap;
 
 			bool changed = false;
 			if (ImGui::ColorEdit4("Tint", glm::value_ptr(updateAction.ColorValue)))
@@ -1037,10 +1052,119 @@ namespace Hazel {
 				ImGui::EndDragDropTarget();
 			}
 
+			char albedoBuffer[256];
+			memset(albedoBuffer, 0, sizeof(albedoBuffer));
+			strncpy_s(albedoBuffer, sizeof(albedoBuffer), component.AlbedoTextureAsset.c_str(), sizeof(albedoBuffer) - 1);
+			const bool albedoSubmitted = ImGui::InputText("Albedo Texture", albedoBuffer, sizeof(albedoBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+			if (albedoSubmitted || ImGui::IsItemDeactivatedAfterEdit())
+			{
+				updateAction.TertiaryStringValue = albedoBuffer;
+				changed = changed || updateAction.TertiaryStringValue != component.AlbedoTextureAsset;
+			}
+			if (ImGui::BeginDragDropTarget())
+			{
+				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
+				{
+					const wchar_t* path = (const wchar_t*)payload->Data;
+					std::filesystem::path texturePath(path);
+					if (IsTextureFilePath(texturePath))
+					{
+						updateAction.TertiaryStringValue = texturePath.generic_string();
+						changed = true;
+					}
+				}
+				ImGui::EndDragDropTarget();
+			}
+
+			char normalBuffer[256];
+			memset(normalBuffer, 0, sizeof(normalBuffer));
+			strncpy_s(normalBuffer, sizeof(normalBuffer), component.NormalTextureAsset.c_str(), sizeof(normalBuffer) - 1);
+			const bool normalSubmitted = ImGui::InputText("Normal Texture", normalBuffer, sizeof(normalBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+			if (normalSubmitted || ImGui::IsItemDeactivatedAfterEdit())
+			{
+				updateAction.QuaternaryStringValue = normalBuffer;
+				changed = changed || updateAction.QuaternaryStringValue != component.NormalTextureAsset;
+			}
+			if (ImGui::BeginDragDropTarget())
+			{
+				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
+				{
+					const wchar_t* path = (const wchar_t*)payload->Data;
+					std::filesystem::path texturePath(path);
+					if (IsTextureFilePath(texturePath))
+					{
+						updateAction.QuaternaryStringValue = texturePath.generic_string();
+						changed = true;
+					}
+				}
+				ImGui::EndDragDropTarget();
+			}
+
+			char specularBuffer[256];
+			memset(specularBuffer, 0, sizeof(specularBuffer));
+			strncpy_s(specularBuffer, sizeof(specularBuffer), component.SpecularTextureAsset.c_str(), sizeof(specularBuffer) - 1);
+			const bool specularSubmitted = ImGui::InputText("Specular Texture", specularBuffer, sizeof(specularBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+			if (specularSubmitted || ImGui::IsItemDeactivatedAfterEdit())
+			{
+				updateAction.QuintaryStringValue = specularBuffer;
+				changed = changed || updateAction.QuintaryStringValue != component.SpecularTextureAsset;
+			}
+			if (ImGui::BeginDragDropTarget())
+			{
+				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
+				{
+					const wchar_t* path = (const wchar_t*)payload->Data;
+					std::filesystem::path texturePath(path);
+					if (IsTextureFilePath(texturePath))
+					{
+						updateAction.QuintaryStringValue = texturePath.generic_string();
+						changed = true;
+					}
+				}
+				ImGui::EndDragDropTarget();
+			}
+
 			if (ImGui::Checkbox("Cast Shadows", &updateAction.BoolValues[0]))
 				changed = true;
 			if (ImGui::Checkbox("Receive Shadows", &updateAction.BoolValues[1]))
 				changed = true;
+			if (ImGui::Checkbox("Transparent", &updateAction.BoolValues[2]))
+				changed = true;
+			if (ImGui::Checkbox("Fake Lighting", &updateAction.BoolValues[3]))
+				changed = true;
+			if (ImGui::Checkbox("Use Albedo Texture", &updateAction.BoolValues[4]))
+				changed = true;
+			if (ImGui::Checkbox("Use Normal Map", &updateAction.BoolValues[5]))
+				changed = true;
+			if (ImGui::Checkbox("Use Specular Map", &updateAction.BoolValues[6]))
+				changed = true;
+
+			float reflectivity = component.Reflectivity;
+			if (ImGui::DragFloat("Reflectivity", &reflectivity, 0.01f, 0.0f, 4.0f))
+			{
+				updateAction.SecondaryFloatValue = reflectivity;
+				changed = true;
+			}
+			else
+				updateAction.SecondaryFloatValue = component.Reflectivity;
+
+			float shine = component.ShineDamper;
+			if (ImGui::DragFloat("Shine Damper", &shine, 0.25f, 1.0f, 128.0f))
+			{
+				updateAction.TertiaryFloatValue = shine;
+				changed = true;
+			}
+			else
+				updateAction.TertiaryFloatValue = component.ShineDamper;
+
+			float environmentStrength = component.EnvironmentStrength;
+			if (ImGui::DragFloat("Environment Strength", &environmentStrength, 0.01f, 0.0f, 2.0f))
+			{
+				updateAction.QuaternaryFloatValue = environmentStrength;
+				changed = true;
+			}
+			else
+				updateAction.QuaternaryFloatValue = component.EnvironmentStrength;
 
 			if (changed)
 				m_PendingAction = updateAction;
@@ -1068,6 +1192,36 @@ namespace Hazel {
 			}
 			if (ImGui::Checkbox("Cast Shadows", &component.CastShadows))
 			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Shadow Distance", &component.ShadowDistance, 0.25f, 1.0f, 500.0f))
+			{
+				component.ShadowDistance = glm::max(component.ShadowDistance, 1.0f);
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Shadow Bias", &component.ShadowBias, 0.0001f, 0.0f, 0.05f, "%.4f"))
+			{
+				component.ShadowBias = glm::max(component.ShadowBias, 0.0f);
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Shadow Normal Bias", &component.ShadowNormalBias, 0.0001f, 0.0f, 0.05f, "%.4f"))
+			{
+				component.ShadowNormalBias = glm::max(component.ShadowNormalBias, 0.0f);
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Shadow Softness", &component.ShadowSoftness, 0.05f, 0.0f, 4.0f))
+			{
+				component.ShadowSoftness = glm::max(component.ShadowSoftness, 0.0f);
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragInt("Shadow PCF Samples", &component.ShadowPCFSamples, 1.0f, 1, 16))
+			{
+				component.ShadowPCFSamples = glm::clamp(component.ShadowPCFSamples, 1, 16);
 				startEditSession();
 				result.SceneChanged = true;
 			}
@@ -1103,6 +1257,8 @@ namespace Hazel {
 			updateAction.TargetEntityID = entity.GetUUID();
 			updateAction.StringValue = component.CubemapAsset;
 			updateAction.FloatValue = component.Exposure;
+			updateAction.SecondaryFloatValue = component.Rotation;
+			updateAction.TertiaryFloatValue = component.DayNightBlend;
 			bool changed = false;
 
 			char cubemapBuffer[256];
@@ -1130,12 +1286,320 @@ namespace Hazel {
 			}
 			if (ImGui::DragFloat("Exposure", &updateAction.FloatValue, 0.05f, 0.0f, 10.0f))
 				changed = true;
+			if (ImGui::DragFloat("Rotation", &updateAction.SecondaryFloatValue, 0.01f, -6.28f, 6.28f))
+				changed = true;
+			if (ImGui::DragFloat("Day/Night Blend", &updateAction.TertiaryFloatValue, 0.01f, 0.0f, 1.0f))
+				changed = true;
+			if (ImGui::ColorEdit3("Zenith", glm::value_ptr(component.ZenithColor)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::ColorEdit3("Horizon", glm::value_ptr(component.HorizonColor)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::ColorEdit3("Ground", glm::value_ptr(component.GroundColor)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::ColorEdit3("Fog Color", glm::value_ptr(component.FogColor)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
 
 			if (changed)
 				m_PendingAction = updateAction;
 
 			ImGui::EndDisabled();
 		}, [this, entity]() { m_PendingAction = { ActionType::RemoveSkyboxComponent, entity.GetUUID() }; });
+
+		DrawComponent<WaterComponent>("Water", entity, [&](auto& component)
+		{
+			ImGui::BeginDisabled(m_ReadOnly);
+			if (ImGui::DragFloat2("Size", glm::value_ptr(component.Size), 0.1f, 0.1f, 512.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Height", &component.Height, 0.05f, -32.0f, 32.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Wave Strength", &component.WaveStrength, 0.001f, 0.0f, 1.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Wave Speed", &component.WaveSpeed, 0.005f, 0.0f, 4.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Reflectivity", &component.Reflectivity, 0.01f, 0.0f, 4.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Fresnel Power", &component.FresnelPower, 0.05f, 0.1f, 12.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::ColorEdit4("Shallow Color", glm::value_ptr(component.ShallowColor)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::ColorEdit4("Deep Color", glm::value_ptr(component.DeepColor)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+
+			char dudvBuffer[256];
+			memset(dudvBuffer, 0, sizeof(dudvBuffer));
+			strncpy_s(dudvBuffer, sizeof(dudvBuffer), component.DUDVMapAsset.c_str(), sizeof(dudvBuffer) - 1);
+			const bool dudvSubmitted = ImGui::InputText("DUDV Map", dudvBuffer, sizeof(dudvBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+			if (dudvSubmitted || ImGui::IsItemDeactivatedAfterEdit())
+			{
+				const std::string updatedPath = dudvBuffer;
+				if (updatedPath != component.DUDVMapAsset)
+				{
+					component.DUDVMapAsset = updatedPath;
+					startEditSession();
+					result.SceneChanged = true;
+				}
+			}
+			if (ImGui::BeginDragDropTarget())
+			{
+				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
+				{
+					const wchar_t* path = (const wchar_t*)payload->Data;
+					std::filesystem::path dudvPath(path);
+					if (IsTextureFilePath(dudvPath) && dudvPath.generic_string() != component.DUDVMapAsset)
+					{
+						component.DUDVMapAsset = dudvPath.generic_string();
+						startEditSession();
+						result.SceneChanged = true;
+					}
+				}
+				ImGui::EndDragDropTarget();
+			}
+
+			char normalBuffer[256];
+			memset(normalBuffer, 0, sizeof(normalBuffer));
+			strncpy_s(normalBuffer, sizeof(normalBuffer), component.NormalMapAsset.c_str(), sizeof(normalBuffer) - 1);
+			const bool normalSubmitted = ImGui::InputText("Normal Map", normalBuffer, sizeof(normalBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+			if (normalSubmitted || ImGui::IsItemDeactivatedAfterEdit())
+			{
+				const std::string updatedPath = normalBuffer;
+				if (updatedPath != component.NormalMapAsset)
+				{
+					component.NormalMapAsset = updatedPath;
+					startEditSession();
+					result.SceneChanged = true;
+				}
+			}
+			if (ImGui::BeginDragDropTarget())
+			{
+				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
+				{
+					const wchar_t* path = (const wchar_t*)payload->Data;
+					std::filesystem::path normalPath(path);
+					if (IsTextureFilePath(normalPath) && normalPath.generic_string() != component.NormalMapAsset)
+					{
+						component.NormalMapAsset = normalPath.generic_string();
+						startEditSession();
+						result.SceneChanged = true;
+					}
+				}
+				ImGui::EndDragDropTarget();
+			}
+			ImGui::EndDisabled();
+		}, [this, entity]() { m_PendingAction = { ActionType::RemoveWaterComponent, entity.GetUUID() }; });
+
+		DrawComponent<TerrainComponent>("Terrain", entity, [&](auto& component)
+		{
+			ImGui::BeginDisabled(m_ReadOnly);
+			auto updateAssetPath = [&](const char* label, std::string& assetPath)
+			{
+				char buffer[256];
+				memset(buffer, 0, sizeof(buffer));
+				strncpy_s(buffer, sizeof(buffer), assetPath.c_str(), sizeof(buffer) - 1);
+				const bool submitted = ImGui::InputText(label, buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue);
+				if (submitted || ImGui::IsItemDeactivatedAfterEdit())
+				{
+					const std::string updatedPath = buffer;
+					if (updatedPath != assetPath)
+					{
+						assetPath = updatedPath;
+						startEditSession();
+						result.SceneChanged = true;
+					}
+				}
+				if (ImGui::BeginDragDropTarget())
+				{
+					if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
+					{
+						const wchar_t* path = (const wchar_t*)payload->Data;
+						std::filesystem::path droppedPath(path);
+						if (IsTextureFilePath(droppedPath) && droppedPath.generic_string() != assetPath)
+						{
+							assetPath = droppedPath.generic_string();
+							startEditSession();
+							result.SceneChanged = true;
+						}
+					}
+					ImGui::EndDragDropTarget();
+				}
+			};
+
+			if (ImGui::DragFloat2("World Size", glm::value_ptr(component.WorldSize), 0.25f, 1.0f, 1024.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat2("Height Range", glm::value_ptr(component.HeightRange), 0.05f, -128.0f, 128.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Tiling", &component.Tiling, 0.1f, 0.1f, 128.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::ColorEdit4("Tint", glm::value_ptr(component.TintColor)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			updateAssetPath("Heightmap", component.HeightmapAsset);
+			updateAssetPath("Blend Map", component.BlendMapAsset);
+			updateAssetPath("Background", component.BackgroundTextureAsset);
+			updateAssetPath("Layer R", component.RTextureAsset);
+			updateAssetPath("Layer G", component.GTextureAsset);
+			updateAssetPath("Layer B", component.BTextureAsset);
+			ImGui::EndDisabled();
+		}, [this, entity]() { m_PendingAction = { ActionType::RemoveTerrainComponent, entity.GetUUID() }; });
+
+		DrawComponent<ParticleEmitterComponent>("Particle Emitter", entity, [&](auto& component)
+		{
+			ImGui::BeginDisabled(m_ReadOnly);
+			if (ImGui::DragFloat("Spawn Rate", &component.SpawnRate, 0.1f, 0.0f, 512.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Lifetime", &component.Lifetime, 0.01f, 0.05f, 20.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat3("Velocity", glm::value_ptr(component.Velocity), 0.05f, -20.0f, 20.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::ColorEdit4("Start Color", glm::value_ptr(component.StartColor)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::ColorEdit4("End Color", glm::value_ptr(component.EndColor)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			ImGui::EndDisabled();
+		}, [this, entity]() { m_PendingAction = { ActionType::RemoveParticleEmitterComponent, entity.GetUUID() }; });
+
+		DrawComponent<FogComponent>("Fog", entity, [&](auto& component)
+		{
+			ImGui::BeginDisabled(m_ReadOnly);
+			if (ImGui::Checkbox("Enabled", &component.Enabled))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::ColorEdit4("Color", glm::value_ptr(component.Color)))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Density", &component.Density, 0.0005f, 0.0f, 1.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Gradient", &component.Gradient, 0.01f, 0.1f, 8.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			ImGui::EndDisabled();
+		}, [this, entity]() { m_PendingAction = { ActionType::RemoveFogComponent, entity.GetUUID() }; });
+
+		DrawComponent<PostProcessVolumeComponent>("Post Process Volume", entity, [&](auto& component)
+		{
+			ImGui::BeginDisabled(m_ReadOnly);
+			if (ImGui::Checkbox("Enable HDR", &component.EnableHDR))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::Checkbox("Enable Bloom", &component.EnableBloom))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Exposure", &component.Exposure, 0.01f, 0.0f, 8.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Bloom Intensity", &component.BloomIntensity, 0.01f, 0.0f, 4.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			ImGui::EndDisabled();
+		}, [this, entity]() { m_PendingAction = { ActionType::RemovePostProcessVolumeComponent, entity.GetUUID() }; });
+
+		DrawComponent<EnvironmentProbeComponent>("Environment Probe", entity, [&](auto& component)
+		{
+			ImGui::BeginDisabled(m_ReadOnly);
+			char cubemapBuffer[256];
+			memset(cubemapBuffer, 0, sizeof(cubemapBuffer));
+			strncpy_s(cubemapBuffer, sizeof(cubemapBuffer), component.CubemapAsset.c_str(), sizeof(cubemapBuffer) - 1);
+			if (ImGui::InputText("Cubemap", cubemapBuffer, sizeof(cubemapBuffer), ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit())
+			{
+				component.CubemapAsset = cubemapBuffer;
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Intensity", &component.Intensity, 0.01f, 0.0f, 4.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::DragFloat("Radius", &component.Radius, 0.1f, 0.1f, 512.0f))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			if (ImGui::Checkbox("Infinite", &component.Infinite))
+			{
+				startEditSession();
+				result.SceneChanged = true;
+			}
+			ImGui::EndDisabled();
+		}, [this, entity]() { m_PendingAction = { ActionType::RemoveEnvironmentProbeComponent, entity.GetUUID() }; });
 
 		DrawComponent<Rigidbody2DComponent>("Rigidbody 2D", entity, [&](auto& component)
 		{
@@ -1250,6 +1714,10 @@ namespace Hazel {
 			bridgeChanged = ImGui::Checkbox("Enable Bloom", &component.EnableBloom) || bridgeChanged;
 			bridgeChanged = ImGui::Checkbox("Enable Skybox", &component.EnableSkybox) || bridgeChanged;
 			bridgeChanged = ImGui::Checkbox("Enable Water", &component.EnableWater) || bridgeChanged;
+			bridgeChanged = ImGui::Checkbox("Enable Fog", &component.EnableFog) || bridgeChanged;
+			bridgeChanged = ImGui::Checkbox("Enable Terrain", &component.EnableTerrain) || bridgeChanged;
+			bridgeChanged = ImGui::Checkbox("Enable Particles", &component.EnableParticles) || bridgeChanged;
+			bridgeChanged = ImGui::Checkbox("Enable Environment", &component.EnableEnvironment) || bridgeChanged;
 
 			char buffer[256];
 			memset(buffer, 0, sizeof(buffer));
@@ -1266,6 +1734,10 @@ namespace Hazel {
 				updateAction.BoolValues[1] = component.EnableBloom;
 				updateAction.BoolValues[2] = component.EnableSkybox;
 				updateAction.BoolValues[3] = component.EnableWater;
+				updateAction.SecondaryFloatValue = component.EnableFog ? 1.0f : 0.0f;
+				updateAction.TertiaryFloatValue = component.EnableTerrain ? 1.0f : 0.0f;
+				updateAction.QuaternaryFloatValue = component.EnableParticles ? 1.0f : 0.0f;
+				updateAction.IntValue = component.EnableEnvironment ? 1 : 0;
 				m_PendingAction = updateAction;
 			}
 
@@ -1312,6 +1784,18 @@ namespace Hazel {
 					m_PendingAction = { ActionType::AddPointLightComponent, m_SelectionContext.GetUUID() };
 				else if constexpr (std::is_same_v<T, SkyboxComponent>)
 					m_PendingAction = { ActionType::AddSkyboxComponent, m_SelectionContext.GetUUID() };
+				else if constexpr (std::is_same_v<T, WaterComponent>)
+					m_PendingAction = { ActionType::AddWaterComponent, m_SelectionContext.GetUUID() };
+				else if constexpr (std::is_same_v<T, TerrainComponent>)
+					m_PendingAction = { ActionType::AddTerrainComponent, m_SelectionContext.GetUUID() };
+				else if constexpr (std::is_same_v<T, ParticleEmitterComponent>)
+					m_PendingAction = { ActionType::AddParticleEmitterComponent, m_SelectionContext.GetUUID() };
+				else if constexpr (std::is_same_v<T, FogComponent>)
+					m_PendingAction = { ActionType::AddFogComponent, m_SelectionContext.GetUUID() };
+				else if constexpr (std::is_same_v<T, PostProcessVolumeComponent>)
+					m_PendingAction = { ActionType::AddPostProcessVolumeComponent, m_SelectionContext.GetUUID() };
+				else if constexpr (std::is_same_v<T, EnvironmentProbeComponent>)
+					m_PendingAction = { ActionType::AddEnvironmentProbeComponent, m_SelectionContext.GetUUID() };
 				else if constexpr (std::is_same_v<T, Rigidbody2DComponent>)
 					m_PendingAction = { ActionType::AddRigidbody2DComponent, m_SelectionContext.GetUUID() };
 				else if constexpr (std::is_same_v<T, BoxCollider2DComponent>)

@@ -20,7 +20,8 @@ project "Hazel"
 		"vendor/glm/glm/**.inl",
 
 		"vendor/ImGuizmo/ImGuizmo.h",
-		"vendor/ImGuizmo/ImGuizmo.cpp"
+		"vendor/ImGuizmo/ImGuizmo.cpp",
+		"vendor/glad/include/glad/glad.h"
 	}
 
 	defines

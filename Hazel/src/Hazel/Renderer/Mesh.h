@@ -14,9 +14,29 @@ namespace Hazel
 		glm::vec4 AlbedoColor = { 1.0f, 1.0f, 1.0f, 1.0f };
 		float ShineDamper = 16.0f;
 		float Reflectivity = 0.12f;
+		float EnvironmentStrength = 0.0f;
 		bool UseTexture = false;
+		bool UseNormalMap = false;
+		bool UseSpecularMap = false;
+		bool UseEnvironmentMap = false;
+		bool Transparent = false;
+		bool FakeLighting = false;
 		std::shared_ptr<Texture2D> AlbedoTexture;
+		std::shared_ptr<Texture2D> NormalTexture;
+		std::shared_ptr<Texture2D> SpecularTexture;
+		std::shared_ptr<Texture2D> EnvironmentTexture;
 		std::string TextureAsset;
+		std::string NormalAsset;
+		std::string SpecularAsset;
+		std::string EnvironmentAsset;
+	};
+
+	struct MeshVertex
+	{
+		glm::vec3 Position = glm::vec3(0.0f);
+		glm::vec3 Normal = { 0.0f, 1.0f, 0.0f };
+		glm::vec2 TexCoord = glm::vec2(0.0f);
+		glm::vec3 Tangent = { 1.0f, 0.0f, 0.0f };
 	};
 
 	class Mesh

@@ -79,6 +79,19 @@ namespace Hazel {
 		std::string MeshAsset;
 		std::string MaterialAsset;
 		glm::vec4 TintColor{ 0.85f, 0.85f, 0.85f, 1.0f };
+		std::string AlbedoTextureAsset;
+		std::string NormalTextureAsset;
+		std::string SpecularTextureAsset;
+		std::string EnvironmentMapAsset;
+		float ShineDamper = 16.0f;
+		float Reflectivity = 0.12f;
+		float EnvironmentStrength = 0.0f;
+		bool UseTexture = false;
+		bool UseNormalMap = false;
+		bool UseSpecularMap = false;
+		bool UseEnvironmentMap = false;
+		bool Transparent = false;
+		bool FakeLighting = false;
 		bool CastShadows = true;
 		bool ReceiveShadows = true;
 
@@ -102,6 +115,11 @@ namespace Hazel {
 		glm::vec3 Direction = { -0.35f, -1.0f, -0.15f };
 		glm::vec4 Color = { 1.0f, 0.98f, 0.92f, 1.0f };
 		float Intensity = 1.0f;
+		float ShadowDistance = 40.0f;
+		float ShadowBias = 0.0035f;
+		float ShadowNormalBias = 0.0015f;
+		float ShadowSoftness = 1.0f;
+		int ShadowPCFSamples = 3;
 		bool CastShadows = true;
 
 		DirectionalLightComponent() = default;
@@ -122,9 +140,108 @@ namespace Hazel {
 	{
 		std::string CubemapAsset;
 		float Exposure = 1.0f;
+		float Rotation = 0.0f;
+		float DayNightBlend = 0.0f;
+		glm::vec3 ZenithColor = { 0.09f, 0.18f, 0.34f };
+		glm::vec3 HorizonColor = { 0.62f, 0.76f, 0.96f };
+		glm::vec3 GroundColor = { 0.18f, 0.20f, 0.24f };
+		glm::vec3 FogColor = { 0.62f, 0.76f, 0.96f };
 
 		SkyboxComponent() = default;
 		SkyboxComponent(const SkyboxComponent&) = default;
+	};
+
+	struct WaterComponent
+	{
+		glm::vec2 Size = { 24.0f, 24.0f };
+		float Height = 0.0f;
+		float WaveStrength = 0.03f;
+		float WaveSpeed = 0.12f;
+		float Reflectivity = 0.55f;
+		float FresnelPower = 3.0f;
+		glm::vec4 ShallowColor = { 0.10f, 0.45f, 0.62f, 0.82f };
+		glm::vec4 DeepColor = { 0.03f, 0.14f, 0.24f, 0.92f };
+		std::string DUDVMapAsset = "Textures/Water/waterDUDV.png";
+		std::string NormalMapAsset = "Textures/Water/normal.png";
+
+		WaterComponent() = default;
+		WaterComponent(const WaterComponent&) = default;
+	};
+
+	struct TerrainComponent
+	{
+		glm::vec2 WorldSize = { 96.0f, 96.0f };
+		glm::vec2 HeightRange = { -4.0f, 8.0f };
+		float Tiling = 8.0f;
+		glm::vec4 TintColor = { 0.48f, 0.56f, 0.44f, 1.0f };
+		std::string HeightmapAsset;
+		std::string BlendMapAsset;
+		std::string BackgroundTextureAsset;
+		std::string RTextureAsset;
+		std::string GTextureAsset;
+		std::string BTextureAsset;
+		bool CastShadows = true;
+		bool ReceiveShadows = true;
+
+		TerrainComponent() = default;
+		TerrainComponent(const TerrainComponent&) = default;
+	};
+
+	struct ParticleEmitterComponent
+	{
+		glm::vec3 Velocity = { 0.0f, 2.6f, 0.0f };
+		glm::vec3 VelocityRandomness = { 0.9f, 0.8f, 0.9f };
+		glm::vec4 StartColor = { 1.0f, 0.72f, 0.28f, 1.0f };
+		glm::vec4 EndColor = { 0.95f, 0.22f, 0.08f, 0.0f };
+		float SpawnRate = 22.0f;
+		float Lifetime = 1.35f;
+		float SizeBegin = 0.22f;
+		float SizeEnd = 0.02f;
+		float Gravity = -0.35f;
+		uint32_t MaxParticles = 128;
+		std::string TextureAsset;
+		bool Looping = true;
+
+		ParticleEmitterComponent() = default;
+		ParticleEmitterComponent(const ParticleEmitterComponent&) = default;
+	};
+
+	struct FogComponent
+	{
+		glm::vec4 Color = { 0.62f, 0.76f, 0.96f, 1.0f };
+		float Density = 0.018f;
+		float Gradient = 1.8f;
+		float HeightFalloff = 0.0f;
+		bool Enabled = true;
+
+		FogComponent() = default;
+		FogComponent(const FogComponent&) = default;
+	};
+
+	struct PostProcessVolumeComponent
+	{
+		float Exposure = 1.0f;
+		float BloomThreshold = 0.78f;
+		float BloomIntensity = 0.65f;
+		float Contrast = 1.04f;
+		float Saturation = 1.0f;
+		bool EnableHDR = true;
+		bool EnableBloom = true;
+		bool EnableToneMapping = true;
+
+		PostProcessVolumeComponent() = default;
+		PostProcessVolumeComponent(const PostProcessVolumeComponent&) = default;
+	};
+
+	struct EnvironmentProbeComponent
+	{
+		std::string CubemapAsset;
+		float Intensity = 1.0f;
+		float Radius = 18.0f;
+		bool Infinite = true;
+
+		EnvironmentProbeComponent() = default;
+		EnvironmentProbeComponent(const EnvironmentProbeComponent&) = default;
 	};
 
 	struct ScriptComponent
@@ -197,6 +314,10 @@ namespace Hazel {
 		bool EnableBloom = false;
 		bool EnableSkybox = false;
 		bool EnableWater = false;
+		bool EnableFog = false;
+		bool EnableTerrain = false;
+		bool EnableParticles = false;
+		bool EnableEnvironment = false;
 		std::string ExternalProfile = "None";
 
 		RenderFeatureBridgeComponent() = default;
@@ -220,6 +341,8 @@ namespace Hazel {
 	using AllComponents =
 		ComponentGroup<TransformComponent, SpriteRendererComponent, CircleRendererComponent,
 			MeshRendererComponent, CameraComponent, DirectionalLightComponent, PointLightComponent,
-			SkyboxComponent, ScriptComponent, NativeScriptComponent, Rigidbody2DComponent,
+			SkyboxComponent, WaterComponent, TerrainComponent, ParticleEmitterComponent,
+			FogComponent, PostProcessVolumeComponent, EnvironmentProbeComponent,
+			ScriptComponent, NativeScriptComponent, Rigidbody2DComponent,
 			BoxCollider2DComponent, CircleCollider2DComponent, RenderFeatureBridgeComponent, TextComponent>;
 }

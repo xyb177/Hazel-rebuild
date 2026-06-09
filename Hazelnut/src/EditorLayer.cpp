@@ -1,11 +1,13 @@
 #include "EditorLayer.h"
 #include <imgui/imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include "Platform/OpenGL/OpenGLShader.h"
 #include "Hazel/Renderer/Shader.h"
 #include <chrono>
+#include <fstream>
 #include <functional>
 #include <cstdint>
 #include <system_error>
@@ -17,6 +19,10 @@
 #include "Hazel/Core/MouseCodes.h"
 #include "Hazel/Renderer/SceneRenderFeatureDriver.h"
 #include "Hazel/Renderer/SceneRenderExtensions.h"
+#include "Hazel/Renderer/PostProcessRenderer.h"
+#include "Hazel/Renderer/ParticleRenderer.h"
+#include "Hazel/Renderer/ShadowRenderer.h"
+#include "Hazel/Renderer/TerrainRenderer.h"
 
 #include "ImGuizmo.h"
 #include <imgui/imgui_internal.h>
@@ -46,6 +52,7 @@ namespace Hazel
 	{
 		constexpr float kToolbarHeight = 44.0f;
 		constexpr float kStatusBarHeight = 30.0f;
+		thread_local int g_EditorBeginDisabledDepth = 0;
 
 		ImTextureID ToImGuiTextureID(uint32_t rendererID)
 		{
@@ -83,6 +90,24 @@ namespace Hazel
 
 			return {};
 		}
+
+		void BeginDisabledCompat(bool disabled = true)
+		{
+			if (!disabled)
+				return;
+
+			g_EditorBeginDisabledDepth++;
+			::ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ::ImGui::GetStyle().Alpha * 0.5f);
+		}
+
+		void EndDisabledCompat()
+		{
+			if (g_EditorBeginDisabledDepth <= 0)
+				return;
+
+			g_EditorBeginDisabledDepth--;
+			::ImGui::PopStyleVar();
+		}
 	}
 
 	EditorLayer::EditorLayer()
@@ -107,6 +132,7 @@ namespace Hazel
 		m_ContentBrowserPanel.SetRootDirectory(Project::GetAssetDirectory());
 		RefreshScriptEngine();
 		LoadProjectStartSceneOrDefault();
+		RunStartupSelfTestIfRequested();
 	}
 	void EditorLayer::OnDetach()
 	{
@@ -142,25 +168,22 @@ namespace Hazel
 		}
 	
 		{	
-			if (m_EditorScene && m_ViewportSize.x > 0.0f && m_ViewportSize.y > 0.0f)
-				m_EditorScene->OnViewportResize((uint32_t)m_ViewportSize.x, (uint32_t)m_ViewportSize.y);
+			std::shared_ptr<Scene> sceneViewportScene = m_SceneState == SceneState::Edit ? m_EditorScene : m_ActiveScene;
+			if (sceneViewportScene && m_ViewportSize.x > 0.0f && m_ViewportSize.y > 0.0f)
+				sceneViewportScene->OnViewportResize((uint32_t)m_ViewportSize.x, (uint32_t)m_ViewportSize.y);
 
-			if (m_EditorScene)
-				m_EditorScene->OnUpdateEditor(ts, m_EditorCamera);
-
-			auto[mx, my] = ImGui::GetMousePos();
-			mx -= m_ViewportBounds[0].x;
-			my -= m_ViewportBounds[0].y;
-			glm::vec2 viewportSize = m_ViewportBounds[1] - m_ViewportBounds[0];
-			my = viewportSize.y - my;
-			int mouseX = (int)mx;
-			int mouseY = (int)my;
-
-			if (mouseX >= 0 && mouseY >= 0 && mouseX < (int)viewportSize.x && mouseY < (int)viewportSize.y)
+			if (m_SceneState == SceneState::Edit)
 			{
-				int pixelData = m_Framebuffer->ReadPixel(1, mouseX, mouseY);
-				m_HoveredEntity = pixelData == -1 ? Entity() : Entity((entt::entity)pixelData, m_EditorScene.get());
+				if (m_EditorScene)
+					m_EditorScene->OnUpdateEditor(ts, m_EditorCamera);
 			}
+			else if (m_SceneState == SceneState::Simulate)
+			{
+				if (m_ActiveScene)
+					m_ActiveScene->OnUpdateSimulation(ts, m_EditorCamera);
+			}
+
+			UpdateSceneHoverState(sceneViewportScene);
 
 			m_Framebuffer->Unbind();
 		}
@@ -183,9 +206,17 @@ namespace Hazel
 			}
 
 			if (m_SceneState == SceneState::Edit)
+			{
 				m_ActiveScene->OnRenderRuntimePreview();
-			else
+			}
+			else if (m_SceneState == SceneState::Play)
+			{
 				m_ActiveScene->OnUpdateRuntime(ts);
+			}
+			else if (m_SceneState == SceneState::Simulate)
+			{
+				m_ActiveScene->OnRenderRuntimePreview();
+			}
 
 			m_GameFramebuffer->Unbind();
 		}
@@ -301,7 +332,9 @@ namespace Hazel
 	        }
 			if (ImGui::BeginMenu("Entity"))
 			{
+				BeginDisabledCompat(m_SceneState != SceneState::Edit);
 				DrawCreateEntityMenuItems();
+				EndDisabledCompat();
 				ImGui::EndMenu();
 			}
 		
@@ -326,8 +359,14 @@ namespace Hazel
 		ImGui::Begin("Viewport");
 		{
 			const bool playing = m_SceneState == SceneState::Play;
-			ImGui::TextColored(playing ? ImVec4(0.95f, 0.45f, 0.25f, 1.0f) : ImVec4(0.70f, 0.78f, 0.92f, 1.0f),
-				playing ? "Runtime Preview Active: editing is paused while the scene is running." : "Edit Mode: use W/E/R for gizmos. Ctrl + D duplicates the selected entity.");
+			const bool simulating = m_SceneState == SceneState::Simulate;
+			const ImVec4 modeColor = playing
+				? ImVec4(0.95f, 0.45f, 0.25f, 1.0f)
+				: (simulating ? ImVec4(0.97f, 0.78f, 0.24f, 1.0f) : ImVec4(0.70f, 0.78f, 0.92f, 1.0f));
+			const char* modeText = playing
+				? "Play Mode: runtime scene is active and editing is paused."
+				: (simulating ? "Simulate Mode: physics and scripts advance on a runtime copy while editing stays paused." : "Edit Mode: use W/E/R for gizmos. Ctrl + D duplicates the selected entity.");
+			ImGui::TextColored(modeColor, modeText);
 			if (m_SceneState == SceneState::Edit)
 			{
 				ImGui::SameLine();
@@ -449,7 +488,16 @@ namespace Hazel
 		ImGui::BeginChild("GameViewportCard", ImVec2(0.0f, 0.0f), true);
 		ImGui::TextUnformatted("Game View");
 		ImGui::SameLine();
-		ImGui::TextDisabled("Runtime Preview");
+		const char* gameViewLabel = m_SceneState == SceneState::Play
+			? "Runtime Camera"
+			: (m_SceneState == SceneState::Simulate ? "Simulation Preview" : "Runtime Preview");
+		ImGui::TextDisabled("%s", gameViewLabel);
+		ImGui::SameLine();
+		ImGui::TextColored(
+			m_SceneState == SceneState::Play ? ImVec4(0.95f, 0.45f, 0.25f, 1.0f) :
+			(m_SceneState == SceneState::Simulate ? ImVec4(0.97f, 0.78f, 0.24f, 1.0f) : ImVec4(0.58f, 0.64f, 0.72f, 1.0f)),
+			"| %s",
+			m_SceneState == SceneState::Play ? "Live" : (m_SceneState == SceneState::Simulate ? "Simulating" : "Preview"));
 		if (gameViewDirectives.Summary.RequestCount > 0)
 		{
 			ImGui::SameLine();
@@ -615,6 +663,13 @@ namespace Hazel
 		{
 			if (m_ViewportHovered && !ImGuizmo::IsOver() && !Input::IsKeyPressed(HZ_KEY_LEFT_ALT))
 			{
+				if (m_SceneState == SceneState::Edit && (Input::IsKeyPressed(HZ_KEY_LEFT_SHIFT) || Input::IsKeyPressed(HZ_KEY_RIGHT_SHIFT)))
+				{
+					const bool alignToNormal = Input::IsKeyPressed(HZ_KEY_LEFT_CONTROL) || Input::IsKeyPressed(HZ_KEY_RIGHT_CONTROL);
+					if (PlaceSelectedEntityOnHoveredTerrain(alignToNormal))
+						return true;
+				}
+
 				if (m_HoveredEntity)
 					m_SceneHierarchyPanel.SetSelectedEntity(m_HoveredEntity);
 			}
@@ -622,13 +677,140 @@ namespace Hazel
 		return false;
 	}
 
+	bool EditorLayer::GetSceneViewportMousePosition(glm::vec2& outViewportPosition) const
+	{
+		if (m_ViewportSize.x <= 0.0f || m_ViewportSize.y <= 0.0f)
+			return false;
+
+		auto [mouseX, mouseY] = ImGui::GetMousePos();
+		mouseX -= m_ViewportBounds[0].x;
+		mouseY -= m_ViewportBounds[0].y;
+		const glm::vec2 viewportBoundsSize = m_ViewportBounds[1] - m_ViewportBounds[0];
+		mouseY = viewportBoundsSize.y - mouseY;
+		if (mouseX < 0.0f || mouseY < 0.0f || mouseX >= viewportBoundsSize.x || mouseY >= viewportBoundsSize.y)
+			return false;
+
+		outViewportPosition = { mouseX, mouseY };
+		return true;
+	}
+
+	bool EditorLayer::TryGetSceneViewportRay(glm::vec3& outOrigin, glm::vec3& outDirection) const
+	{
+		glm::vec2 viewportMousePosition(0.0f);
+		if (!GetSceneViewportMousePosition(viewportMousePosition))
+			return false;
+
+		if (m_ViewportSize.x <= 0.0f || m_ViewportSize.y <= 0.0f)
+			return false;
+
+		const float ndcX = (viewportMousePosition.x / m_ViewportSize.x) * 2.0f - 1.0f;
+		const float ndcY = (viewportMousePosition.y / m_ViewportSize.y) * 2.0f - 1.0f;
+		const glm::vec4 rayClip = { ndcX, ndcY, -1.0f, 1.0f };
+		const glm::mat4 inverseProjection = glm::inverse(m_EditorCamera.GetProjection());
+		glm::vec4 rayView = inverseProjection * rayClip;
+		rayView = { rayView.x, rayView.y, -1.0f, 0.0f };
+
+		const glm::mat4 inverseView = glm::inverse(m_EditorCamera.GetViewMatrix());
+		const glm::vec3 worldDirection = glm::normalize(glm::vec3(inverseView * rayView));
+		if (glm::length(worldDirection) <= 0.000001f)
+			return false;
+
+		outOrigin = m_EditorCamera.GetPosition();
+		outDirection = worldDirection;
+		return true;
+	}
+
+	void EditorLayer::UpdateSceneHoverState(const std::shared_ptr<Scene>& sceneViewportScene)
+	{
+		m_HoveredEntity = {};
+		m_HasHoveredTerrainPoint = false;
+		m_HoveredTerrainNormal = { 0.0f, 1.0f, 0.0f };
+
+		glm::vec2 viewportMousePosition(0.0f);
+		if (!GetSceneViewportMousePosition(viewportMousePosition))
+			return;
+
+		if (sceneViewportScene)
+		{
+			const int mouseX = static_cast<int>(viewportMousePosition.x);
+			const int mouseY = static_cast<int>(viewportMousePosition.y);
+			const int pixelData = m_Framebuffer->ReadPixel(1, mouseX, mouseY);
+			if (pixelData != -1)
+				m_HoveredEntity = Entity((entt::entity)pixelData, sceneViewportScene.get());
+
+			glm::vec3 rayOrigin(0.0f);
+			glm::vec3 rayDirection(0.0f);
+			if (TryGetSceneViewportRay(rayOrigin, rayDirection))
+			{
+				glm::vec3 terrainHitPoint(0.0f);
+				if (sceneViewportScene->RaycastTerrain(rayOrigin, rayDirection, terrainHitPoint))
+				{
+					m_HoveredTerrainPoint = terrainHitPoint;
+					m_HasHoveredTerrainPoint = true;
+					float sampledHeight = 0.0f;
+					glm::vec3 sampledNormal(0.0f, 1.0f, 0.0f);
+					if (sceneViewportScene->SampleTerrainSurface(terrainHitPoint.x, terrainHitPoint.z, sampledHeight, sampledNormal))
+						m_HoveredTerrainNormal = sampledNormal;
+				}
+			}
+		}
+	}
+
+	bool EditorLayer::PlaceSelectedEntityOnHoveredTerrain(bool alignToNormal)
+	{
+		if (!m_HasHoveredTerrainPoint || m_SceneState != SceneState::Edit || !m_EditorScene)
+			return false;
+
+		Entity selectedEntity = m_SceneHierarchyPanel.GetSelectedEntity();
+		if (!selectedEntity || !selectedEntity.HasComponent<TransformComponent>())
+			return false;
+
+		auto& transform = selectedEntity.GetComponent<TransformComponent>();
+		if (glm::distance(transform.Translation, m_HoveredTerrainPoint) <= 0.0001f)
+		{
+			if (!alignToNormal)
+				return false;
+		}
+
+		CaptureUndoSnapshot();
+		transform.Translation = m_HoveredTerrainPoint;
+		if (alignToNormal)
+		{
+			glm::vec3 terrainNormal = glm::normalize(m_HoveredTerrainNormal);
+			if (glm::length(terrainNormal) <= 0.000001f)
+				terrainNormal = { 0.0f, 1.0f, 0.0f };
+
+			glm::quat currentOrientation = glm::quat(transform.Rotation);
+			glm::vec3 forward = glm::rotate(currentOrientation, glm::vec3(0.0f, 0.0f, -1.0f));
+			glm::vec3 tangentForward = forward - terrainNormal * glm::dot(forward, terrainNormal);
+			if (glm::length(tangentForward) <= 0.0001f)
+			{
+				tangentForward = glm::cross(terrainNormal, glm::vec3(1.0f, 0.0f, 0.0f));
+				if (glm::length(tangentForward) <= 0.0001f)
+					tangentForward = glm::cross(terrainNormal, glm::vec3(0.0f, 0.0f, 1.0f));
+			}
+			tangentForward = glm::normalize(tangentForward);
+
+			glm::vec3 right = glm::normalize(glm::cross(tangentForward, terrainNormal));
+			tangentForward = glm::normalize(glm::cross(terrainNormal, right));
+
+			const glm::mat3 rotationBasis(right, terrainNormal, -tangentForward);
+			transform.Rotation = glm::eulerAngles(glm::quat_cast(rotationBasis));
+		}
+		m_SceneHierarchyPanel.SetSelectedEntity(selectedEntity);
+		MarkSceneDirty();
+		PushNotification(std::string(alignToNormal ? "Placed and aligned entity: " : "Placed entity on terrain: ") + selectedEntity.GetName());
+		return true;
+	}
+
 	void EditorLayer::NewProject()
 	{
 		Project::New();
-		m_ProjectPath.clear();
+		m_ProjectPath = Project::GetProjectDirectory() / (Project::GetActive()->GetConfig().Name + ".hproj");
+		Project::SaveActive(m_ProjectPath);
 		m_ContentBrowserPanel.SetRootDirectory(Project::GetAssetDirectory());
 		RefreshScriptEngine();
-		NewScene();
+		LoadProjectStartSceneOrDefault();
 	}
 
 	void EditorLayer::OpenProject(const std::filesystem::path& path)
@@ -668,6 +850,9 @@ namespace Hazel
 
 	void EditorLayer::NewScene()
 	{
+		if (m_SceneState != SceneState::Edit)
+			OnSceneStop();
+
 		auto newScene = BuildDefaultSceneTemplate();
 		SetEditorScene(newScene);
 	}
@@ -779,13 +964,35 @@ namespace Hazel
 		m_SceneHierarchyPanel.SetReadOnly(true);
 	}
 
+	void EditorLayer::OnSceneSimulate()
+	{
+		if (m_SceneState != SceneState::Edit)
+			return;
+
+		CommitSceneEditSession();
+		m_SceneState = SceneState::Simulate;
+		m_ActiveScene = Scene::Copy(m_EditorScene);
+		const glm::vec2 runtimeViewportSize =
+			(m_GameViewportSize.x > 0.0f && m_GameViewportSize.y > 0.0f) ? m_GameViewportSize : m_ViewportSize;
+		if (runtimeViewportSize.x > 0.0f && runtimeViewportSize.y > 0.0f)
+			m_ActiveScene->OnViewportResize((uint32_t)runtimeViewportSize.x, (uint32_t)runtimeViewportSize.y);
+		m_ActiveScene->OnSimulationStart();
+		m_SceneHierarchyPanel.SetContext(m_ActiveScene);
+		m_SceneHierarchyPanel.SetReadOnly(true);
+	}
+
 	void EditorLayer::OnSceneStop()
 	{
 		if (m_SceneState == SceneState::Edit)
 			return;
 
 		if (m_ActiveScene)
-			m_ActiveScene->OnRuntimeStop();
+		{
+			if (m_SceneState == SceneState::Play)
+				m_ActiveScene->OnRuntimeStop();
+			else if (m_SceneState == SceneState::Simulate)
+				m_ActiveScene->OnSimulationStop();
+		}
 
 		m_SceneState = SceneState::Edit;
 		m_ActiveScene = m_EditorScene;
@@ -809,6 +1016,7 @@ namespace Hazel
 	{
 		Entity entity = CreateEntity("Camera");
 		auto& camera = entity.AddComponent<CameraComponent>();
+		ConfigureDefaultPerspectiveCamera(camera);
 		camera.Primary = !m_EditorScene->GetPrimaryCameraEntity();
 		entity.GetComponent<TransformComponent>().Translation.z += 4.0f;
 		return entity;
@@ -850,8 +1058,8 @@ namespace Hazel
 	{
 		Entity entity = CreateEntity("Mesh");
 		auto& mesh = entity.AddComponent<MeshRendererComponent>();
-		mesh.MeshAsset = "Models/Prototype.obj";
-		mesh.MaterialAsset = "Materials/Default3D.mat";
+		mesh.MeshAsset = "Models/PreviewCube.obj";
+		mesh.MaterialAsset = "Materials/PreviewCube.mat";
 		mesh.TintColor = { 0.82f, 0.84f, 0.88f, 1.0f };
 		return entity;
 	}
@@ -878,6 +1086,66 @@ namespace Hazel
 		return entity;
 	}
 
+	Entity EditorLayer::CreateWaterEntity()
+	{
+		Entity entity = CreateEntity("Water");
+		auto& water = entity.AddComponent<WaterComponent>();
+		water.Height = 0.0f;
+		PlaceEntityInFrontOfCamera(entity, 6.5f);
+		return entity;
+	}
+
+	Entity EditorLayer::CreateTerrainEntity()
+	{
+		Entity entity = CreateEntity("Terrain");
+		auto& terrain = entity.AddComponent<TerrainComponent>();
+		terrain.WorldSize = { 80.0f, 80.0f };
+		entity.GetComponent<TransformComponent>().Translation = { 0.0f, -1.0f, 0.0f };
+		return entity;
+	}
+
+	Entity EditorLayer::CreateParticleEmitterEntity()
+	{
+		Entity entity = CreateEntity("Particle Emitter");
+		entity.AddComponent<ParticleEmitterComponent>();
+		PlaceEntityInFrontOfCamera(entity, 4.5f, 1.25f);
+		return entity;
+	}
+
+	Entity EditorLayer::CreateFogEntity()
+	{
+		Entity entity = CreateEntity("Fog Volume");
+		entity.AddComponent<FogComponent>();
+		return entity;
+	}
+
+	Entity EditorLayer::CreatePostProcessVolumeEntity()
+	{
+		Entity entity = CreateEntity("Post Process");
+		entity.AddComponent<PostProcessVolumeComponent>();
+		return entity;
+	}
+
+	Entity EditorLayer::CreateEnvironmentProbeEntity()
+	{
+		Entity entity = CreateEntity("Environment Probe");
+		auto& probe = entity.AddComponent<EnvironmentProbeComponent>();
+		probe.CubemapAsset = "Skybox/Default";
+		PlaceEntityInFrontOfCamera(entity, 5.5f, -1.25f);
+		return entity;
+	}
+
+	void EditorLayer::ConfigureDefaultPerspectiveCamera(CameraComponent& cameraComponent) const
+	{
+		cameraComponent.PerspectiveProjection = true;
+		cameraComponent.Camera.SetProjectionType(SceneCamera::ProjectionType::Perspective);
+		cameraComponent.Camera.SetPerspectiveVerticalFOV(glm::radians(50.0f));
+		cameraComponent.Camera.SetPerspectiveNearClip(0.01f);
+		cameraComponent.Camera.SetPerspectiveFarClip(1000.0f);
+		if (m_ViewportSize.x > 0.0f && m_ViewportSize.y > 0.0f)
+			cameraComponent.Camera.SetViewportSize((uint32_t)m_ViewportSize.x, (uint32_t)m_ViewportSize.y);
+	}
+
 	void EditorLayer::PlaceEntityInFrontOfCamera(Entity entity, float distance, float horizontalOffset)
 	{
 		if (!entity || !entity.HasComponent<TransformComponent>())
@@ -890,6 +1158,12 @@ namespace Hazel
 		const glm::vec3 forward = m_EditorCamera.GetForwardDirection();
 		const glm::vec3 right = m_EditorCamera.GetRightDirection();
 		transform.Translation = m_EditorCamera.GetPosition() + forward * distance + right * horizontalOffset;
+		if (m_EditorScene)
+		{
+			float terrainHeight = 0.0f;
+			if (m_EditorScene->SampleTerrainHeight(transform.Translation.x, transform.Translation.z, terrainHeight))
+				transform.Translation.y = terrainHeight;
+		}
 	}
 
 	bool EditorLayer::TryPlaceEntityInFrontOfPrimaryCamera(Entity entity, float distance, float horizontalOffset)
@@ -908,6 +1182,9 @@ namespace Hazel
 
 		auto& transform = entity.GetComponent<TransformComponent>();
 		transform.Translation = cameraTransform.Translation + forward * distance + right * horizontalOffset;
+		float terrainHeight = 0.0f;
+		if (m_EditorScene->SampleTerrainHeight(transform.Translation.x, transform.Translation.z, terrainHeight))
+			transform.Translation.y = terrainHeight;
 		return true;
 	}
 
@@ -927,6 +1204,18 @@ namespace Hazel
 			CreatePointLightEntity();
 		if (ImGui::MenuItem("Skybox"))
 			CreateSkyboxEntity();
+		if (ImGui::MenuItem("Water"))
+			CreateWaterEntity();
+		if (ImGui::MenuItem("Terrain"))
+			CreateTerrainEntity();
+		if (ImGui::MenuItem("Particle Emitter"))
+			CreateParticleEmitterEntity();
+		if (ImGui::MenuItem("Fog Volume"))
+			CreateFogEntity();
+		if (ImGui::MenuItem("Post Process Volume"))
+			CreatePostProcessVolumeEntity();
+		if (ImGui::MenuItem("Environment Probe"))
+			CreateEnvironmentProbeEntity();
 		if (ImGui::MenuItem("Circle"))
 			CreateCircleEntity();
 		if (ImGui::MenuItem("Physics Body"))
@@ -938,8 +1227,11 @@ namespace Hazel
 		ImGui::Begin("Toolbar", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
 		const bool playing = m_SceneState == SceneState::Play;
+		const bool simulating = m_SceneState == SceneState::Simulate;
+		const bool runtimeActive = playing || simulating;
 		ImGui::TextUnformatted("Create");
 		ImGui::SameLine();
+		BeginDisabledCompat(runtimeActive);
 		if (ImGui::Button("+ Empty", ImVec2(90.0f, 0.0f)))
 			CreateEntity("Empty Entity");
 		ImGui::SameLine();
@@ -960,16 +1252,30 @@ namespace Hazel
 		ImGui::SameLine();
 		if (ImGui::Button("+ Dir Light", ImVec2(100.0f, 0.0f)))
 			CreateDirectionalLightEntity();
+		ImGui::SameLine();
+		if (ImGui::Button("+ Water", ImVec2(90.0f, 0.0f)))
+			CreateWaterEntity();
+		ImGui::SameLine();
+		if (ImGui::Button("+ Terrain", ImVec2(95.0f, 0.0f)))
+			CreateTerrainEntity();
+		EndDisabledCompat();
 
 		ImGui::Separator();
 		ImGui::TextUnformatted("Mode");
 		ImGui::SameLine();
-		ImGui::TextColored(playing ? ImVec4(0.95f, 0.45f, 0.25f, 1.0f) : ImVec4(0.35f, 0.85f, 0.45f, 1.0f), playing ? "Play" : "Edit");
+		const ImVec4 modeColor = playing
+			? ImVec4(0.95f, 0.45f, 0.25f, 1.0f)
+			: (simulating ? ImVec4(0.97f, 0.78f, 0.24f, 1.0f) : ImVec4(0.35f, 0.85f, 0.45f, 1.0f));
+		const char* modeLabel = playing ? "Play" : (simulating ? "Simulate" : "Edit");
+		ImGui::TextColored(modeColor, modeLabel);
 		ImGui::SameLine();
-		if (!playing)
+		if (!runtimeActive)
 		{
 			if (ImGui::Button("Play", ImVec2(100.0f, 0.0f)))
 				OnScenePlay();
+			ImGui::SameLine();
+			if (ImGui::Button("Simulate", ImVec2(100.0f, 0.0f)))
+				OnSceneSimulate();
 		}
 		else if (ImGui::Button("Stop", ImVec2(100.0f, 0.0f)))
 		{
@@ -977,8 +1283,10 @@ namespace Hazel
 		}
 
 		ImGui::SameLine();
+		BeginDisabledCompat(runtimeActive);
 		if (ImGui::Button("Duplicate", ImVec2(100.0f, 0.0f)))
 			OnDuplicateEntity();
+		EndDisabledCompat();
 
 		ImGui::End();
 	}
@@ -988,6 +1296,7 @@ namespace Hazel
 		ImGui::Begin("Status", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
 		const bool playing = m_SceneState == SceneState::Play;
+		const bool simulating = m_SceneState == SceneState::Simulate;
 		const auto stats = Hazel::Renderer2D::GetStats();
 		const auto sceneLabel = GetSceneDisplayName();
 		const auto projectLabel = Project::HasActive() ? Project::GetActive()->GetConfig().Name : "No Project";
@@ -998,7 +1307,7 @@ namespace Hazel
 		ImGui::SameLine();
 		ImGui::Text("| Scene: %s", sceneLabel.c_str());
 		ImGui::SameLine();
-		ImGui::Text("| State: %s", playing ? "Play" : "Edit");
+		ImGui::Text("| State: %s", playing ? "Play" : (simulating ? "Simulate" : "Edit"));
 		ImGui::SameLine();
 		ImGui::Text("| Dirty: %s", m_SceneDirty ? "Yes" : "No");
 		ImGui::SameLine();
@@ -1019,6 +1328,17 @@ namespace Hazel
 		ImGui::Text("| Skybox: %s", featureSummary.HasSkybox ? "On" : "Off");
 		ImGui::SameLine();
 		ImGui::Text("| Water: %s", featureSummary.HasWater ? "On" : "Off");
+		ImGui::SameLine();
+		ImGui::Text("| Terrain: %s", featureSummary.HasTerrain ? "On" : "Off");
+		ImGui::SameLine();
+		ImGui::Text("| Particles: %s", featureSummary.HasParticles ? "On" : "Off");
+		ImGui::SameLine();
+		ImGui::Text("| Fog: %s", featureSummary.HasFog ? "On" : "Off");
+		ImGui::SameLine();
+		if (m_HasHoveredTerrainPoint)
+			ImGui::Text("| Terrain Hit: %.2f, %.2f, %.2f", m_HoveredTerrainPoint.x, m_HoveredTerrainPoint.y, m_HoveredTerrainPoint.z);
+		else
+			ImGui::Text("| Terrain Hit: None");
 
 		ImGui::End();
 	}
@@ -1125,7 +1445,9 @@ namespace Hazel
 			return;
 		}
 
-		NewScene();
+		auto fallbackScene = BuildDefaultSceneTemplate();
+		SetEditorScene(fallbackScene);
+		MarkSceneClean();
 	}
 
 	void EditorLayer::DrawViewportDropTarget()
@@ -1696,6 +2018,54 @@ namespace Hazel
 				skybox.CubemapAsset = newReference;
 		});
 
+		m_EditorScene->m_Registry.view<MeshRendererComponent>().each([&](auto, auto& mesh)
+		{
+			if (AssetReferenceMatches(mesh.AlbedoTextureAsset, oldRelativePath))
+				mesh.AlbedoTextureAsset = newReference;
+			if (AssetReferenceMatches(mesh.NormalTextureAsset, oldRelativePath))
+				mesh.NormalTextureAsset = newReference;
+			if (AssetReferenceMatches(mesh.SpecularTextureAsset, oldRelativePath))
+				mesh.SpecularTextureAsset = newReference;
+			if (AssetReferenceMatches(mesh.EnvironmentMapAsset, oldRelativePath))
+				mesh.EnvironmentMapAsset = newReference;
+		});
+
+		m_EditorScene->m_Registry.view<WaterComponent>().each([&](auto, auto& water)
+		{
+			if (AssetReferenceMatches(water.DUDVMapAsset, oldRelativePath))
+				water.DUDVMapAsset = newReference;
+			if (AssetReferenceMatches(water.NormalMapAsset, oldRelativePath))
+				water.NormalMapAsset = newReference;
+		});
+
+		m_EditorScene->m_Registry.view<TerrainComponent>().each([&](auto, auto& terrain)
+		{
+			if (AssetReferenceMatches(terrain.HeightmapAsset, oldRelativePath))
+				terrain.HeightmapAsset = newReference;
+			if (AssetReferenceMatches(terrain.BlendMapAsset, oldRelativePath))
+				terrain.BlendMapAsset = newReference;
+			if (AssetReferenceMatches(terrain.BackgroundTextureAsset, oldRelativePath))
+				terrain.BackgroundTextureAsset = newReference;
+			if (AssetReferenceMatches(terrain.RTextureAsset, oldRelativePath))
+				terrain.RTextureAsset = newReference;
+			if (AssetReferenceMatches(terrain.GTextureAsset, oldRelativePath))
+				terrain.GTextureAsset = newReference;
+			if (AssetReferenceMatches(terrain.BTextureAsset, oldRelativePath))
+				terrain.BTextureAsset = newReference;
+		});
+
+		m_EditorScene->m_Registry.view<ParticleEmitterComponent>().each([&](auto, auto& emitter)
+		{
+			if (AssetReferenceMatches(emitter.TextureAsset, oldRelativePath))
+				emitter.TextureAsset = newReference;
+		});
+
+		m_EditorScene->m_Registry.view<EnvironmentProbeComponent>().each([&](auto, auto& probe)
+		{
+			if (AssetReferenceMatches(probe.CubemapAsset, oldRelativePath))
+				probe.CubemapAsset = newReference;
+		});
+
 		MarkSceneDirty();
 	}
 
@@ -1722,6 +2092,54 @@ namespace Hazel
 		{
 			if (AssetReferenceMatches(skybox.CubemapAsset, relativePath))
 				skybox.CubemapAsset.clear();
+		});
+
+		m_EditorScene->m_Registry.view<MeshRendererComponent>().each([&](auto, auto& mesh)
+		{
+			if (AssetReferenceMatches(mesh.AlbedoTextureAsset, relativePath))
+				mesh.AlbedoTextureAsset.clear();
+			if (AssetReferenceMatches(mesh.NormalTextureAsset, relativePath))
+				mesh.NormalTextureAsset.clear();
+			if (AssetReferenceMatches(mesh.SpecularTextureAsset, relativePath))
+				mesh.SpecularTextureAsset.clear();
+			if (AssetReferenceMatches(mesh.EnvironmentMapAsset, relativePath))
+				mesh.EnvironmentMapAsset.clear();
+		});
+
+		m_EditorScene->m_Registry.view<WaterComponent>().each([&](auto, auto& water)
+		{
+			if (AssetReferenceMatches(water.DUDVMapAsset, relativePath))
+				water.DUDVMapAsset.clear();
+			if (AssetReferenceMatches(water.NormalMapAsset, relativePath))
+				water.NormalMapAsset.clear();
+		});
+
+		m_EditorScene->m_Registry.view<TerrainComponent>().each([&](auto, auto& terrain)
+		{
+			if (AssetReferenceMatches(terrain.HeightmapAsset, relativePath))
+				terrain.HeightmapAsset.clear();
+			if (AssetReferenceMatches(terrain.BlendMapAsset, relativePath))
+				terrain.BlendMapAsset.clear();
+			if (AssetReferenceMatches(terrain.BackgroundTextureAsset, relativePath))
+				terrain.BackgroundTextureAsset.clear();
+			if (AssetReferenceMatches(terrain.RTextureAsset, relativePath))
+				terrain.RTextureAsset.clear();
+			if (AssetReferenceMatches(terrain.GTextureAsset, relativePath))
+				terrain.GTextureAsset.clear();
+			if (AssetReferenceMatches(terrain.BTextureAsset, relativePath))
+				terrain.BTextureAsset.clear();
+		});
+
+		m_EditorScene->m_Registry.view<ParticleEmitterComponent>().each([&](auto, auto& emitter)
+		{
+			if (AssetReferenceMatches(emitter.TextureAsset, relativePath))
+				emitter.TextureAsset.clear();
+		});
+
+		m_EditorScene->m_Registry.view<EnvironmentProbeComponent>().each([&](auto, auto& probe)
+		{
+			if (AssetReferenceMatches(probe.CubemapAsset, relativePath))
+				probe.CubemapAsset.clear();
 		});
 
 		MarkSceneDirty();
@@ -1876,6 +2294,48 @@ namespace Hazel
 				entity.AddComponent<SkyboxComponent>();
 				return true;
 			}
+			case SceneHierarchyPanel::ActionType::AddWaterComponent:
+			{
+				if (entity.HasComponent<WaterComponent>())
+					return false;
+				entity.AddComponent<WaterComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::AddTerrainComponent:
+			{
+				if (entity.HasComponent<TerrainComponent>())
+					return false;
+				entity.AddComponent<TerrainComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::AddParticleEmitterComponent:
+			{
+				if (entity.HasComponent<ParticleEmitterComponent>())
+					return false;
+				entity.AddComponent<ParticleEmitterComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::AddFogComponent:
+			{
+				if (entity.HasComponent<FogComponent>())
+					return false;
+				entity.AddComponent<FogComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::AddPostProcessVolumeComponent:
+			{
+				if (entity.HasComponent<PostProcessVolumeComponent>())
+					return false;
+				entity.AddComponent<PostProcessVolumeComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::AddEnvironmentProbeComponent:
+			{
+				if (entity.HasComponent<EnvironmentProbeComponent>())
+					return false;
+				entity.AddComponent<EnvironmentProbeComponent>();
+				return true;
+			}
 			case SceneHierarchyPanel::ActionType::AddRigidbody2DComponent:
 			{
 				if (entity.HasComponent<Rigidbody2DComponent>())
@@ -1912,6 +2372,12 @@ namespace Hazel
 			case SceneHierarchyPanel::ActionType::RemoveDirectionalLightComponent:
 			case SceneHierarchyPanel::ActionType::RemovePointLightComponent:
 			case SceneHierarchyPanel::ActionType::RemoveSkyboxComponent:
+			case SceneHierarchyPanel::ActionType::RemoveWaterComponent:
+			case SceneHierarchyPanel::ActionType::RemoveTerrainComponent:
+			case SceneHierarchyPanel::ActionType::RemoveParticleEmitterComponent:
+			case SceneHierarchyPanel::ActionType::RemoveFogComponent:
+			case SceneHierarchyPanel::ActionType::RemovePostProcessVolumeComponent:
+			case SceneHierarchyPanel::ActionType::RemoveEnvironmentProbeComponent:
 			case SceneHierarchyPanel::ActionType::RemoveRigidbody2DComponent:
 			case SceneHierarchyPanel::ActionType::RemoveBoxCollider2DComponent:
 			case SceneHierarchyPanel::ActionType::RemoveCircleCollider2DComponent:
@@ -1989,6 +2455,48 @@ namespace Hazel
 				if (!entity.HasComponent<SkyboxComponent>())
 					return false;
 				entity.RemoveComponent<SkyboxComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::RemoveWaterComponent:
+			{
+				if (!entity.HasComponent<WaterComponent>())
+					return false;
+				entity.RemoveComponent<WaterComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::RemoveTerrainComponent:
+			{
+				if (!entity.HasComponent<TerrainComponent>())
+					return false;
+				entity.RemoveComponent<TerrainComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::RemoveParticleEmitterComponent:
+			{
+				if (!entity.HasComponent<ParticleEmitterComponent>())
+					return false;
+				entity.RemoveComponent<ParticleEmitterComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::RemoveFogComponent:
+			{
+				if (!entity.HasComponent<FogComponent>())
+					return false;
+				entity.RemoveComponent<FogComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::RemovePostProcessVolumeComponent:
+			{
+				if (!entity.HasComponent<PostProcessVolumeComponent>())
+					return false;
+				entity.RemoveComponent<PostProcessVolumeComponent>();
+				return true;
+			}
+			case SceneHierarchyPanel::ActionType::RemoveEnvironmentProbeComponent:
+			{
+				if (!entity.HasComponent<EnvironmentProbeComponent>())
+					return false;
+				entity.RemoveComponent<EnvironmentProbeComponent>();
 				return true;
 			}
 			case SceneHierarchyPanel::ActionType::RemoveRigidbody2DComponent:
@@ -2106,9 +2614,23 @@ namespace Hazel
 		auto& mesh = entity.GetComponent<MeshRendererComponent>();
 		const std::string meshAsset = NormalizeAssetReference(action.StringValue);
 		const std::string materialAsset = NormalizeAssetReference(action.SecondaryStringValue);
+		const std::string albedoTextureAsset = NormalizeAssetReference(action.TertiaryStringValue);
+		const std::string normalTextureAsset = NormalizeAssetReference(action.QuaternaryStringValue);
+		const std::string specularTextureAsset = NormalizeAssetReference(action.QuintaryStringValue);
 		const bool changed = mesh.MeshAsset != meshAsset
 			|| mesh.MaterialAsset != materialAsset
+			|| mesh.AlbedoTextureAsset != albedoTextureAsset
+			|| mesh.NormalTextureAsset != normalTextureAsset
+			|| mesh.SpecularTextureAsset != specularTextureAsset
 			|| mesh.TintColor != action.ColorValue
+			|| mesh.Transparent != action.BoolValues[2]
+			|| mesh.FakeLighting != action.BoolValues[3]
+			|| mesh.UseTexture != action.BoolValues[4]
+			|| mesh.UseNormalMap != action.BoolValues[5]
+			|| mesh.UseSpecularMap != action.BoolValues[6]
+			|| mesh.Reflectivity != action.SecondaryFloatValue
+			|| mesh.ShineDamper != action.TertiaryFloatValue
+			|| mesh.EnvironmentStrength != action.QuaternaryFloatValue
 			|| mesh.CastShadows != action.BoolValues[0]
 			|| mesh.ReceiveShadows != action.BoolValues[1];
 		if (!changed)
@@ -2117,7 +2639,18 @@ namespace Hazel
 		CaptureUndoSnapshot();
 		mesh.MeshAsset = meshAsset;
 		mesh.MaterialAsset = materialAsset;
+		mesh.AlbedoTextureAsset = albedoTextureAsset;
+		mesh.NormalTextureAsset = normalTextureAsset;
+		mesh.SpecularTextureAsset = specularTextureAsset;
 		mesh.TintColor = action.ColorValue;
+		mesh.Transparent = action.BoolValues[2];
+		mesh.FakeLighting = action.BoolValues[3];
+		mesh.UseTexture = action.BoolValues[4];
+		mesh.UseNormalMap = action.BoolValues[5];
+		mesh.UseSpecularMap = action.BoolValues[6];
+		mesh.Reflectivity = action.SecondaryFloatValue;
+		mesh.ShineDamper = action.TertiaryFloatValue;
+		mesh.EnvironmentStrength = action.QuaternaryFloatValue;
 		mesh.CastShadows = action.BoolValues[0];
 		mesh.ReceiveShadows = action.BoolValues[1];
 		PushNotification("Updated mesh renderer: " + entity.GetName());
@@ -2131,13 +2664,18 @@ namespace Hazel
 
 		auto& skybox = entity.GetComponent<SkyboxComponent>();
 		const std::string cubemapAsset = NormalizeAssetReference(action.StringValue);
-		const bool changed = skybox.CubemapAsset != cubemapAsset || skybox.Exposure != action.FloatValue;
+		const bool changed = skybox.CubemapAsset != cubemapAsset
+			|| skybox.Exposure != action.FloatValue
+			|| skybox.Rotation != action.SecondaryFloatValue
+			|| skybox.DayNightBlend != action.TertiaryFloatValue;
 		if (!changed)
 			return false;
 
 		CaptureUndoSnapshot();
 		skybox.CubemapAsset = cubemapAsset;
 		skybox.Exposure = action.FloatValue;
+		skybox.Rotation = action.SecondaryFloatValue;
+		skybox.DayNightBlend = action.TertiaryFloatValue;
 		PushNotification("Updated skybox: " + entity.GetName());
 		return true;
 	}
@@ -2153,6 +2691,10 @@ namespace Hazel
 			|| bridge.EnableBloom != action.BoolValues[1]
 			|| bridge.EnableSkybox != action.BoolValues[2]
 			|| bridge.EnableWater != action.BoolValues[3]
+			|| bridge.EnableFog != (action.SecondaryFloatValue > 0.5f)
+			|| bridge.EnableTerrain != (action.TertiaryFloatValue > 0.5f)
+			|| bridge.EnableParticles != (action.QuaternaryFloatValue > 0.5f)
+			|| bridge.EnableEnvironment != (action.IntValue != 0)
 			|| bridge.ExternalProfile != profile;
 		if (!changed)
 			return false;
@@ -2162,6 +2704,10 @@ namespace Hazel
 		bridge.EnableBloom = action.BoolValues[1];
 		bridge.EnableSkybox = action.BoolValues[2];
 		bridge.EnableWater = action.BoolValues[3];
+		bridge.EnableFog = action.SecondaryFloatValue > 0.5f;
+		bridge.EnableTerrain = action.TertiaryFloatValue > 0.5f;
+		bridge.EnableParticles = action.QuaternaryFloatValue > 0.5f;
+		bridge.EnableEnvironment = action.IntValue != 0;
 		bridge.ExternalProfile = profile;
 		PushNotification("Updated render bridge: " + entity.GetName());
 		return true;
@@ -2233,19 +2779,46 @@ namespace Hazel
 
 		auto camera = scene->CreateEntity("Main Camera");
 		auto& cameraComponent = camera.AddComponent<CameraComponent>();
+		ConfigureDefaultPerspectiveCamera(cameraComponent);
 		cameraComponent.Primary = true;
-		cameraComponent.PerspectiveProjection = true;
-		cameraComponent.Camera.SetProjectionType(SceneCamera::ProjectionType::Perspective);
-		camera.GetComponent<TransformComponent>().Translation = { 0.0f, 2.5f, 8.0f };
+		camera.GetComponent<TransformComponent>().Translation = { 0.0f, 2.2f, 7.5f };
+		camera.GetComponent<TransformComponent>().Rotation = { glm::radians(-8.0f), 0.0f, 0.0f };
 
 		auto light = scene->CreateEntity("Sun Light");
-		light.AddComponent<DirectionalLightComponent>();
+		auto& sunlight = light.AddComponent<DirectionalLightComponent>();
+		sunlight.Direction = { -0.45f, -1.0f, -0.2f };
+		sunlight.Color = { 1.0f, 0.96f, 0.9f, 1.0f };
+		sunlight.Intensity = 1.4f;
 
-		auto previewSprite = scene->CreateEntity("Preview Sprite");
-		auto& previewTransform = previewSprite.GetComponent<TransformComponent>();
-		previewTransform.Translation = { 0.0f, 0.75f, 0.0f };
-		previewTransform.Scale = { 2.5f, 2.5f, 1.0f };
-		previewSprite.AddComponent<SpriteRendererComponent>(glm::vec4{ 0.22f, 0.68f, 0.36f, 1.0f });
+		auto skybox = scene->CreateEntity("Skybox");
+		auto& skyboxComponent = skybox.AddComponent<SkyboxComponent>();
+		skyboxComponent.Exposure = 1.1f;
+		skyboxComponent.DayNightBlend = 0.15f;
+
+		auto sampleMesh = scene->CreateEntity("Sample Mesh");
+		auto& sampleTransform = sampleMesh.GetComponent<TransformComponent>();
+		sampleTransform.Translation = { 0.0f, 0.7f, 0.0f };
+		sampleTransform.Scale = { 1.6f, 1.6f, 1.6f };
+		auto& meshComponent = sampleMesh.AddComponent<MeshRendererComponent>();
+		meshComponent.MeshAsset = "Models/PreviewCube.obj";
+		meshComponent.MaterialAsset = "Materials/PreviewCube.mat";
+		meshComponent.TintColor = { 0.82f, 0.88f, 0.96f, 1.0f };
+		meshComponent.Reflectivity = 0.18f;
+		meshComponent.ShineDamper = 24.0f;
+
+		auto floor = scene->CreateEntity("Ground");
+		auto& floorTransform = floor.GetComponent<TransformComponent>();
+		floorTransform.Translation = { 0.0f, -0.6f, 0.0f };
+		floorTransform.Scale = { 6.0f, 0.35f, 6.0f };
+		auto& floorMesh = floor.AddComponent<MeshRendererComponent>();
+		floorMesh.MeshAsset = "Models/PreviewCube.obj";
+		floorMesh.MaterialAsset = "Materials/Ground.mat";
+		floorMesh.TintColor = { 0.28f, 0.32f, 0.38f, 1.0f };
+
+		auto renderBridge = scene->CreateEntity("Render Settings");
+		auto& bridge = renderBridge.AddComponent<RenderFeatureBridgeComponent>();
+		bridge.EnableShadows = true;
+		bridge.EnableSkybox = true;
 
 		return scene;
 	}
@@ -2339,6 +2912,341 @@ namespace Hazel
 	{
 		m_NotificationMessage = message;
 		m_NotificationTimer = 2.8f;
+	}
+
+	bool EditorLayer::IsSelfTestRequested() const
+	{
+		return IsSelfTestRequested("--self-test-p0") || IsSelfTestRequested("--self-test-p1");
+	}
+
+	bool EditorLayer::IsSelfTestRequested(const char* flag) const
+	{
+		const auto& args = Application::Get().GetSpecification().CommandLineArgs;
+		for (int index = 1; index < args.Count; index++)
+		{
+			const std::string_view argument = args[index];
+			if (argument == flag)
+				return true;
+		}
+
+		return false;
+	}
+
+	void EditorLayer::RunStartupSelfTestIfRequested()
+	{
+		if (!IsSelfTestRequested())
+			return;
+
+		bool passed = true;
+		if (IsSelfTestRequested("--self-test-p0"))
+		{
+			const bool p0Passed = RunP0SelfTest();
+			HZ_CORE_INFO("P0 self-test {0}", p0Passed ? "passed" : "failed");
+			passed = passed && p0Passed;
+		}
+
+		if (IsSelfTestRequested("--self-test-p1"))
+		{
+			const bool p1Passed = RunP1SelfTest();
+			HZ_CORE_INFO("P1 self-test {0}", p1Passed ? "passed" : "failed");
+			passed = passed && p1Passed;
+		}
+
+		HZ_CORE_INFO("Startup self-test {0}", passed ? "passed" : "failed");
+		Application::Get().Close();
+	}
+
+	bool EditorLayer::RunP0SelfTest()
+	{
+		const std::filesystem::path originalWorkingDirectory = std::filesystem::current_path();
+		const std::filesystem::path reportPath = originalWorkingDirectory / "p0_selftest.log";
+		std::ofstream report(reportPath, std::ios::trunc);
+		auto logLine = [&report](const std::string& line)
+		{
+			report << line << '\n';
+		};
+		auto require = [&logLine](bool condition, const std::string& message)
+		{
+			if (!condition)
+				logLine("FAIL: " + message);
+			return condition;
+		};
+		const auto restoreWorkingDirectory = [&originalWorkingDirectory]()
+		{
+			std::error_code restoreEc;
+			std::filesystem::current_path(originalWorkingDirectory, restoreEc);
+		};
+
+		bool passed = true;
+		const std::filesystem::path tempRoot = originalWorkingDirectory / "SelfTest" / "P0";
+		std::error_code ec;
+		std::filesystem::remove_all(tempRoot, ec);
+		std::filesystem::create_directories(tempRoot, ec);
+		if (!require(!ec, "Could not create temporary self-test project directory"))
+		{
+			restoreWorkingDirectory();
+			return false;
+		}
+
+		std::filesystem::current_path(tempRoot, ec);
+		if (!require(!ec, "Could not switch to temporary self-test directory"))
+		{
+			restoreWorkingDirectory();
+			return false;
+		}
+
+		Project::New();
+		m_ProjectPath = tempRoot / "Hazelnut.hproj";
+		Project::SaveActive(m_ProjectPath);
+		m_ContentBrowserPanel.SetRootDirectory(Project::GetAssetDirectory());
+		LoadProjectStartSceneOrDefault();
+
+		const std::filesystem::path startScenePath = GetStartSceneAbsolutePath();
+		passed &= require(!startScenePath.empty(), "Project start scene path should resolve");
+		passed &= require(std::filesystem::exists(startScenePath), "Default start scene should be created on disk");
+		passed &= require(m_EditorScenePath == startScenePath, "Editor should open the generated start scene file");
+		passed &= require(!m_SceneDirty, "Freshly generated default scene should not be dirty");
+
+		Entity editorEntity = m_EditorScene->FindEntityByName("Sample Mesh");
+		passed &= require((bool)editorEntity, "Default scene should contain the Sample Mesh entity");
+		if (editorEntity)
+		{
+			auto& editorTransform = editorEntity.GetComponent<TransformComponent>();
+			const glm::vec3 originalTranslation = editorTransform.Translation;
+
+			OnScenePlay();
+			passed &= require(m_SceneState == SceneState::Play, "Play mode should become active");
+			passed &= require(m_SceneHierarchyPanel.IsReadOnly(), "Hierarchy should be read-only during Play mode");
+
+			Entity runtimeEntity = m_ActiveScene->GetEntityByUUID(editorEntity.GetUUID());
+			passed &= require((bool)runtimeEntity, "Runtime scene should contain copied Sample Mesh entity");
+			if (runtimeEntity)
+				runtimeEntity.GetComponent<TransformComponent>().Translation += glm::vec3(4.0f, 0.0f, 0.0f);
+
+			OnSceneStop();
+			passed &= require(m_SceneState == SceneState::Edit, "Stop should return the editor to Edit mode");
+			passed &= require(!m_SceneHierarchyPanel.IsReadOnly(), "Hierarchy should become editable after Stop");
+			passed &= require(m_EditorScene->GetEntityByUUID(editorEntity.GetUUID()).GetComponent<TransformComponent>().Translation == originalTranslation,
+				"Play mode changes must not leak back into the editor scene");
+
+			OnSceneSimulate();
+			passed &= require(m_SceneState == SceneState::Simulate, "Simulate mode should become active");
+			Entity simulatedEntity = m_ActiveScene->GetEntityByUUID(editorEntity.GetUUID());
+			passed &= require((bool)simulatedEntity, "Simulate mode should also use a copied runtime scene");
+			if (simulatedEntity)
+				simulatedEntity.GetComponent<TransformComponent>().Translation += glm::vec3(0.0f, 3.0f, 0.0f);
+
+			OnSceneStop();
+			passed &= require(m_EditorScene->GetEntityByUUID(editorEntity.GetUUID()).GetComponent<TransformComponent>().Translation == originalTranslation,
+				"Simulate mode changes must not leak back into the editor scene");
+		}
+
+		SceneSerializer serializer(m_EditorScene);
+		const std::string serializedScene = serializer.SerializeToString();
+		passed &= require(!serializedScene.empty(), "Scene serialization should produce non-empty data");
+
+		if (passed)
+			logLine("PASS: P0 self-test completed successfully");
+		else
+			logLine("FAIL: P0 self-test completed with errors");
+
+		restoreWorkingDirectory();
+		return passed;
+	}
+
+	bool EditorLayer::RunP1SelfTest()
+	{
+		const std::filesystem::path originalWorkingDirectory = std::filesystem::current_path();
+		const std::filesystem::path reportPath = originalWorkingDirectory / "p1_selftest.log";
+		std::ofstream report(reportPath, std::ios::trunc);
+		auto logLine = [&report](const std::string& line)
+		{
+			report << line << '\n';
+		};
+		auto require = [&logLine](bool condition, const std::string& message)
+		{
+			if (!condition)
+				logLine("FAIL: " + message);
+			return condition;
+		};
+		const auto restoreWorkingDirectory = [&originalWorkingDirectory]()
+		{
+			std::error_code restoreEc;
+			std::filesystem::current_path(originalWorkingDirectory, restoreEc);
+		};
+
+		bool passed = true;
+		const std::filesystem::path tempRoot = originalWorkingDirectory / "SelfTest" / "P1";
+		std::error_code ec;
+		std::filesystem::remove_all(tempRoot, ec);
+		std::filesystem::create_directories(tempRoot, ec);
+		if (!require(!ec, "Could not create temporary P1 self-test project directory"))
+		{
+			restoreWorkingDirectory();
+			return false;
+		}
+
+		std::filesystem::current_path(tempRoot, ec);
+		if (!require(!ec, "Could not switch to temporary P1 self-test directory"))
+		{
+			restoreWorkingDirectory();
+			return false;
+		}
+
+		Project::New();
+		m_ProjectPath = tempRoot / "Hazelnut.hproj";
+		Project::SaveActive(m_ProjectPath);
+		m_ContentBrowserPanel.SetRootDirectory(Project::GetAssetDirectory());
+
+		auto scene = BuildDefaultSceneTemplate();
+		Entity pointLight = scene->CreateEntity("Fill Light");
+		pointLight.GetComponent<TransformComponent>().Translation = { 2.0f, 1.6f, 1.4f };
+		auto& pointLightComponent = pointLight.AddComponent<PointLightComponent>();
+		pointLightComponent.Color = { 1.0f, 0.78f, 0.52f, 1.0f };
+		pointLightComponent.Intensity = 2.2f;
+		pointLightComponent.Range = 9.0f;
+
+		Entity terrain = scene->CreateEntity("Terrain");
+		terrain.GetComponent<TransformComponent>().Translation = { 0.0f, -1.1f, 0.0f };
+		auto& terrainComponent = terrain.AddComponent<TerrainComponent>();
+		terrainComponent.WorldSize = { 56.0f, 56.0f };
+		terrainComponent.TintColor = { 0.42f, 0.54f, 0.36f, 1.0f };
+
+		Entity water = scene->CreateEntity("Water");
+		water.GetComponent<TransformComponent>().Translation = { 0.0f, -0.28f, 0.0f };
+		auto& waterComponent = water.AddComponent<WaterComponent>();
+		waterComponent.Size = { 20.0f, 20.0f };
+		waterComponent.Height = 0.0f;
+
+		Entity particles = scene->CreateEntity("Particles");
+		particles.GetComponent<TransformComponent>().Translation = { 1.2f, 0.0f, 0.8f };
+		auto& particleEmitter = particles.AddComponent<ParticleEmitterComponent>();
+		particleEmitter.SpawnRate = 28.0f;
+		particleEmitter.StartColor = { 1.0f, 0.72f, 0.24f, 1.0f };
+		particleEmitter.EndColor = { 0.85f, 0.16f, 0.04f, 0.0f };
+
+		Entity fog = scene->CreateEntity("Fog");
+		auto& fogComponent = fog.AddComponent<FogComponent>();
+		fogComponent.Color = { 0.60f, 0.70f, 0.78f, 1.0f };
+		fogComponent.Density = 0.02f;
+
+		Entity postProcess = scene->CreateEntity("Post Process");
+		auto& postProcessComponent = postProcess.AddComponent<PostProcessVolumeComponent>();
+		postProcessComponent.EnableBloom = true;
+		postProcessComponent.BloomIntensity = 0.72f;
+
+		Entity environmentProbe = scene->CreateEntity("Environment Probe");
+		environmentProbe.GetComponent<TransformComponent>().Translation = { 0.0f, 2.0f, 0.0f };
+		auto& probeComponent = environmentProbe.AddComponent<EnvironmentProbeComponent>();
+		probeComponent.CubemapAsset = "Skybox/Default";
+
+		Entity renderBridge = scene->FindEntityByName("Render Settings");
+		passed &= require((bool)renderBridge, "Default scene should include Render Settings");
+		if (renderBridge)
+		{
+			auto& bridge = renderBridge.GetComponent<RenderFeatureBridgeComponent>();
+			bridge.EnableBloom = true;
+			bridge.EnableWater = true;
+			bridge.EnableFog = true;
+			bridge.EnableTerrain = true;
+			bridge.EnableParticles = true;
+			bridge.EnableEnvironment = true;
+		}
+
+		const std::filesystem::path scenePath = Project::GetAssetFileSystemPath(std::filesystem::path("Scenes") / "P1Validation.hazel");
+		std::filesystem::create_directories(scenePath.parent_path(), ec);
+		SerializeScene(scene, scenePath);
+
+		auto reloadedScene = std::make_shared<Scene>();
+		SceneSerializer serializer(reloadedScene);
+		const bool deserialized = serializer.Deserialize(scenePath.string());
+		passed &= require(deserialized, "Reloading the P1 validation scene should succeed");
+		if (deserialized)
+		{
+			const auto frameData = Scene3DRenderDriver::CollectFrameData(reloadedScene);
+			passed &= require(frameData.Meshes.size() >= 2, "Reloaded scene should keep mesh renderers");
+			passed &= require(frameData.DirectionalLights.size() == 1, "Reloaded scene should keep one directional light");
+			passed &= require(frameData.PointLights.size() == 1, "Reloaded scene should keep one point light");
+			passed &= require(frameData.Skybox.has_value(), "Reloaded scene should keep the skybox");
+			passed &= require(frameData.Fog.has_value(), "Reloaded scene should keep the fog volume");
+			passed &= require(frameData.PostProcess.has_value(), "Reloaded scene should keep the post process volume");
+			passed &= require(frameData.Water.size() == 1, "Reloaded scene should keep the water component");
+			passed &= require(frameData.Terrain.size() == 1, "Reloaded scene should keep the terrain component");
+			passed &= require(frameData.ParticleEmitters.size() == 1, "Reloaded scene should keep the particle emitter");
+			passed &= require(frameData.EnvironmentProbes.size() == 1, "Reloaded scene should keep the environment probe");
+
+			const auto summary = SceneRenderExtensions::BuildFeatureSummary(reloadedScene);
+			passed &= require(summary.HasShadows && summary.HasBloom && summary.HasSkybox && summary.HasWater
+				&& summary.HasFog && summary.HasTerrain && summary.HasParticles && summary.HasEnvironment,
+				"Feature summary should report every P1 render feature");
+
+			const auto postProcessResult = PostProcessRenderer::BuildResult(frameData);
+			passed &= require(postProcessResult.BloomIntensity > 0.0f, "Post-process result should preserve bloom intensity");
+			passed &= require(postProcessResult.BlurStrength > 0.0f && postProcessResult.CombineStrength > 0.0f,
+				"Post-process result should build blur/combine strengths");
+			passed &= require(postProcessResult.BrightColor.a > 0.0f && postProcessResult.OverlayColor.a > 0.0f,
+				"Post-process result should build bright and composite overlays");
+
+			EditorCamera cameraA(35.0f, 16.0f / 9.0f, 0.1f, 250.0f);
+			cameraA.SetViewportSize(1280.0f, 720.0f);
+			cameraA.Focus(glm::vec3(0.0f, 0.4f, 0.0f), 9.0f);
+			const auto shadowA = ShadowRenderer::Render(frameData, cameraA.GetProjection(), cameraA.GetViewMatrix());
+			passed &= require(shadowA.Enabled, "Shadow renderer should enable shadows for the validation scene");
+			passed &= require(shadowA.DepthTextureRendererID != 0, "Shadow renderer should produce a depth texture");
+			passed &= require(shadowA.DepthMapResolution >= 1024, "Shadow renderer should allocate a usable shadow-map resolution");
+			passed &= require(shadowA.RenderedCasterCount >= 3, "Shadow renderer should submit mesh and terrain casters into the depth pass");
+
+			EditorCamera cameraB(35.0f, 16.0f / 9.0f, 0.1f, 250.0f);
+			cameraB.SetViewportSize(1280.0f, 720.0f);
+			cameraB.Focus(glm::vec3(2.0f, 0.4f, 2.0f), 9.0f);
+			const auto shadowB = ShadowRenderer::Render(frameData, cameraB.GetProjection(), cameraB.GetViewMatrix());
+			passed &= require(shadowB.Enabled, "Shadow renderer should stay enabled after camera rotation");
+			passed &= require(shadowB.DepthTextureRendererID == shadowA.DepthTextureRendererID,
+				"Shadow renderer should reuse the same shadow-map allocation across camera updates");
+
+			const glm::vec3 extentA = shadowA.LightMaxExtents - shadowA.LightMinExtents;
+			const glm::vec3 extentB = shadowB.LightMaxExtents - shadowB.LightMinExtents;
+			passed &= require(glm::all(glm::greaterThan(extentA, glm::vec3(0.01f))), "Shadow extents for camera A should stay positive");
+			passed &= require(glm::all(glm::greaterThan(extentB, glm::vec3(0.01f))), "Shadow extents for camera B should stay positive");
+			passed &= require(glm::length(shadowA.FocusCenter - shadowB.FocusCenter) < 12.0f,
+				"Shadow focus center should move smoothly when the camera rotates");
+			passed &= require(glm::abs(extentA.x - extentB.x) < 20.0f && glm::abs(extentA.y - extentB.y) < 20.0f,
+				"Shadow projection size should not collapse when the camera rotates");
+
+			Scene3DFrameData terrainOnlyFrameData = frameData;
+			for (auto& mesh : terrainOnlyFrameData.Meshes)
+				mesh.CastShadows = false;
+			const auto terrainOnlyShadow = ShadowRenderer::Render(terrainOnlyFrameData, cameraA.GetProjection(), cameraA.GetViewMatrix());
+			passed &= require(terrainOnlyShadow.Enabled, "Shadow renderer should stay enabled with terrain-only shadow casters");
+			passed &= require(terrainOnlyShadow.RenderedCasterCount == terrainOnlyFrameData.Terrain.size(),
+				"Terrain-only shadow pass should submit each terrain caster exactly once");
+			TerrainRenderer::Render(cameraA, frameData, shadowA);
+			const auto terrainStats = TerrainRenderer::GetDebugStats();
+			passed &= require(terrainStats.SubmittedTerrainCount == frameData.Terrain.size(),
+				"Terrain renderer should submit every terrain surface");
+			passed &= require(terrainStats.ShadowedTerrainCount == frameData.Terrain.size(),
+				"Terrain renderer should bind shadow reception for every shadow-enabled terrain");
+			float terrainHeight = 0.0f;
+			glm::vec3 terrainNormal(0.0f, 1.0f, 0.0f);
+			passed &= require(reloadedScene->SampleTerrainSurface(0.0f, 0.0f, terrainHeight, terrainNormal),
+				"Terrain surface sampling should resolve a world-space height and normal");
+			passed &= require(glm::length(terrainNormal) > 0.5f,
+				"Terrain surface sampling should return a normalized-ish terrain normal");
+			ParticleRenderer::Render(cameraA.GetProjection(), cameraA.GetViewMatrix(), frameData, 1.0f);
+			const auto particleStats = ParticleRenderer::GetDebugStats();
+			passed &= require(particleStats.SubmittedEmitterCount == frameData.ParticleEmitters.size(),
+				"Particle renderer should submit every particle emitter");
+			passed &= require(particleStats.ActiveParticleCount > 0 && particleStats.DrawnParticleCount > 0,
+				"Particle renderer should simulate and draw active particles");
+		}
+
+		if (passed)
+			logLine("PASS: P1 self-test completed successfully");
+		else
+			logLine("FAIL: P1 self-test completed with errors");
+
+		restoreWorkingDirectory();
+		return passed;
 	}
 
 	void EditorLayer::BeginSceneEditSession()

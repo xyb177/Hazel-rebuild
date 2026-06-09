@@ -5,6 +5,7 @@
 #include "Hazel/Renderer/Buffer.h"
 
 #include <fstream>
+#include <glm/gtx/norm.hpp>
 #include <sstream>
 
 namespace Hazel
@@ -36,20 +37,13 @@ namespace Hazel
 			}
 		};
 
-		struct MeshVertex
-		{
-			glm::vec3 Position = glm::vec3(0.0f);
-			glm::vec3 Normal = { 0.0f, 1.0f, 0.0f };
-			glm::vec2 TexCoord = glm::vec2(0.0f);
-		};
-
 		std::shared_ptr<Mesh> BuildMesh(const std::vector<MeshVertex>& vertices, const std::vector<uint32_t>& indices)
 		{
 			if (vertices.empty() || indices.empty())
 				return {};
 
 			std::vector<float> packedVertices;
-			packedVertices.reserve(vertices.size() * 8);
+			packedVertices.reserve(vertices.size() * 11);
 			for (const auto& vertex : vertices)
 			{
 				packedVertices.push_back(vertex.Position.x);
@@ -60,6 +54,9 @@ namespace Hazel
 				packedVertices.push_back(vertex.Normal.z);
 				packedVertices.push_back(vertex.TexCoord.x);
 				packedVertices.push_back(vertex.TexCoord.y);
+				packedVertices.push_back(vertex.Tangent.x);
+				packedVertices.push_back(vertex.Tangent.y);
+				packedVertices.push_back(vertex.Tangent.z);
 			}
 
 			auto vertexArray = VertexArray::Create();
@@ -67,7 +64,8 @@ namespace Hazel
 			vertexBuffer->SetLayout({
 				{ ShaderDataType::Float3, "a_Position" },
 				{ ShaderDataType::Float3, "a_Normal" },
-				{ ShaderDataType::Float2, "a_TexCoord" }
+				{ ShaderDataType::Float2, "a_TexCoord" },
+				{ ShaderDataType::Float3, "a_Tangent" }
 			});
 			vertexArray->AddVertexBuffer(vertexBuffer);
 			auto indexBuffer = IndexBuffer::Create(const_cast<uint32_t*>(indices.data()), static_cast<uint32_t>(indices.size()));
@@ -85,6 +83,60 @@ namespace Hazel
 				return Project::GetAssetFileSystemPath(path);
 			return path;
 		}
+
+		void FinalizeTangents(std::vector<MeshVertex>& vertices, const std::vector<uint32_t>& indices)
+		{
+			if (vertices.empty() || indices.size() < 3)
+				return;
+
+			std::vector<glm::vec3> tangentSums(vertices.size(), glm::vec3(0.0f));
+			for (size_t index = 0; index + 2 < indices.size(); index += 3)
+			{
+				const uint32_t i0 = indices[index];
+				const uint32_t i1 = indices[index + 1];
+				const uint32_t i2 = indices[index + 2];
+				if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size())
+					continue;
+
+				const auto& v0 = vertices[i0];
+				const auto& v1 = vertices[i1];
+				const auto& v2 = vertices[i2];
+				const glm::vec3 edge1 = v1.Position - v0.Position;
+				const glm::vec3 edge2 = v2.Position - v0.Position;
+				const glm::vec2 deltaUV1 = v1.TexCoord - v0.TexCoord;
+				const glm::vec2 deltaUV2 = v2.TexCoord - v0.TexCoord;
+				const float determinant = deltaUV1.x * deltaUV2.y - deltaUV2.x * deltaUV1.y;
+
+				glm::vec3 tangent = glm::vec3(1.0f, 0.0f, 0.0f);
+				if (std::abs(determinant) > 0.000001f)
+				{
+					const float inverseDeterminant = 1.0f / determinant;
+					tangent = inverseDeterminant * (edge1 * deltaUV2.y - edge2 * deltaUV1.y);
+				}
+
+				tangentSums[i0] += tangent;
+				tangentSums[i1] += tangent;
+				tangentSums[i2] += tangent;
+			}
+
+			for (size_t index = 0; index < vertices.size(); index++)
+			{
+				glm::vec3 tangent = tangentSums[index];
+				const glm::vec3 normal = glm::normalize(vertices[index].Normal);
+				tangent -= normal * glm::dot(normal, tangent);
+				if (glm::length2(tangent) <= 0.000001f)
+				{
+					const glm::vec3 helperAxis = std::abs(normal.y) < 0.999f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+					tangent = glm::normalize(glm::cross(helperAxis, normal));
+				}
+				else
+				{
+					tangent = glm::normalize(tangent);
+				}
+
+				vertices[index].Tangent = tangent;
+			}
+		}
 	}
 
 	std::unordered_map<std::string, std::weak_ptr<Mesh>> MeshLibrary::s_MeshCache;
@@ -97,30 +149,30 @@ namespace Hazel
 	std::shared_ptr<Mesh> MeshFactory::CreateQuadPrism()
 	{
 		static const std::vector<MeshVertex> vertices = {
-			{{-0.5f, -0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {0.0f, 0.0f}},
-			{{ 0.5f, -0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {1.0f, 0.0f}},
-			{{ 0.5f,  0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {1.0f, 1.0f}},
-			{{-0.5f,  0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {0.0f, 1.0f}},
-			{{-0.5f, -0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {1.0f, 0.0f}},
-			{{ 0.5f, -0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {0.0f, 0.0f}},
-			{{ 0.5f,  0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {0.0f, 1.0f}},
-			{{-0.5f,  0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {1.0f, 1.0f}},
-			{{-0.5f, -0.5f, -0.5f}, {-1.0f,  0.0f,  0.0f}, {0.0f, 0.0f}},
-			{{-0.5f, -0.5f,  0.5f}, {-1.0f,  0.0f,  0.0f}, {1.0f, 0.0f}},
-			{{-0.5f,  0.5f,  0.5f}, {-1.0f,  0.0f,  0.0f}, {1.0f, 1.0f}},
-			{{-0.5f,  0.5f, -0.5f}, {-1.0f,  0.0f,  0.0f}, {0.0f, 1.0f}},
-			{{ 0.5f, -0.5f, -0.5f}, { 1.0f,  0.0f,  0.0f}, {1.0f, 0.0f}},
-			{{ 0.5f, -0.5f,  0.5f}, { 1.0f,  0.0f,  0.0f}, {0.0f, 0.0f}},
-			{{ 0.5f,  0.5f,  0.5f}, { 1.0f,  0.0f,  0.0f}, {0.0f, 1.0f}},
-			{{ 0.5f,  0.5f, -0.5f}, { 1.0f,  0.0f,  0.0f}, {1.0f, 1.0f}},
-			{{-0.5f,  0.5f,  0.5f}, { 0.0f,  1.0f,  0.0f}, {0.0f, 0.0f}},
-			{{ 0.5f,  0.5f,  0.5f}, { 0.0f,  1.0f,  0.0f}, {1.0f, 0.0f}},
-			{{ 0.5f,  0.5f, -0.5f}, { 0.0f,  1.0f,  0.0f}, {1.0f, 1.0f}},
-			{{-0.5f,  0.5f, -0.5f}, { 0.0f,  1.0f,  0.0f}, {0.0f, 1.0f}},
-			{{-0.5f, -0.5f,  0.5f}, { 0.0f, -1.0f,  0.0f}, {1.0f, 0.0f}},
-			{{ 0.5f, -0.5f,  0.5f}, { 0.0f, -1.0f,  0.0f}, {0.0f, 0.0f}},
-			{{ 0.5f, -0.5f, -0.5f}, { 0.0f, -1.0f,  0.0f}, {0.0f, 1.0f}},
-			{{-0.5f, -0.5f, -0.5f}, { 0.0f, -1.0f,  0.0f}, {1.0f, 1.0f}}
+			{{-0.5f, -0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {0.0f, 0.0f}, { 1.0f, 0.0f, 0.0f}},
+			{{ 0.5f, -0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {1.0f, 0.0f}, { 1.0f, 0.0f, 0.0f}},
+			{{ 0.5f,  0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {1.0f, 1.0f}, { 1.0f, 0.0f, 0.0f}},
+			{{-0.5f,  0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {0.0f, 1.0f}, { 1.0f, 0.0f, 0.0f}},
+			{{-0.5f, -0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}},
+			{{ 0.5f, -0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}},
+			{{ 0.5f,  0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {0.0f, 1.0f}, {-1.0f, 0.0f, 0.0f}},
+			{{-0.5f,  0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 0.0f, 0.0f}},
+			{{-0.5f, -0.5f, -0.5f}, {-1.0f,  0.0f,  0.0f}, {0.0f, 0.0f}, { 0.0f, 0.0f, 1.0f}},
+			{{-0.5f, -0.5f,  0.5f}, {-1.0f,  0.0f,  0.0f}, {1.0f, 0.0f}, { 0.0f, 0.0f, 1.0f}},
+			{{-0.5f,  0.5f,  0.5f}, {-1.0f,  0.0f,  0.0f}, {1.0f, 1.0f}, { 0.0f, 0.0f, 1.0f}},
+			{{-0.5f,  0.5f, -0.5f}, {-1.0f,  0.0f,  0.0f}, {0.0f, 1.0f}, { 0.0f, 0.0f, 1.0f}},
+			{{ 0.5f, -0.5f, -0.5f}, { 1.0f,  0.0f,  0.0f}, {1.0f, 0.0f}, { 0.0f, 0.0f,-1.0f}},
+			{{ 0.5f, -0.5f,  0.5f}, { 1.0f,  0.0f,  0.0f}, {0.0f, 0.0f}, { 0.0f, 0.0f,-1.0f}},
+			{{ 0.5f,  0.5f,  0.5f}, { 1.0f,  0.0f,  0.0f}, {0.0f, 1.0f}, { 0.0f, 0.0f,-1.0f}},
+			{{ 0.5f,  0.5f, -0.5f}, { 1.0f,  0.0f,  0.0f}, {1.0f, 1.0f}, { 0.0f, 0.0f,-1.0f}},
+			{{-0.5f,  0.5f,  0.5f}, { 0.0f,  1.0f,  0.0f}, {0.0f, 0.0f}, { 1.0f, 0.0f, 0.0f}},
+			{{ 0.5f,  0.5f,  0.5f}, { 0.0f,  1.0f,  0.0f}, {1.0f, 0.0f}, { 1.0f, 0.0f, 0.0f}},
+			{{ 0.5f,  0.5f, -0.5f}, { 0.0f,  1.0f,  0.0f}, {1.0f, 1.0f}, { 1.0f, 0.0f, 0.0f}},
+			{{-0.5f,  0.5f, -0.5f}, { 0.0f,  1.0f,  0.0f}, {0.0f, 1.0f}, { 1.0f, 0.0f, 0.0f}},
+			{{-0.5f, -0.5f,  0.5f}, { 0.0f, -1.0f,  0.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}},
+			{{ 0.5f, -0.5f,  0.5f}, { 0.0f, -1.0f,  0.0f}, {0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}},
+			{{ 0.5f, -0.5f, -0.5f}, { 0.0f, -1.0f,  0.0f}, {0.0f, 1.0f}, {-1.0f, 0.0f, 0.0f}},
+			{{-0.5f, -0.5f, -0.5f}, { 0.0f, -1.0f,  0.0f}, {1.0f, 1.0f}, {-1.0f, 0.0f, 0.0f}}
 		};
 
 		static const std::vector<uint32_t> indices = {
@@ -222,6 +274,7 @@ namespace Hazel
 			}
 		}
 
+		FinalizeTangents(vertices, indices);
 		return BuildMesh(vertices, indices);
 	}
 
@@ -296,6 +349,48 @@ namespace Hazel
 			else if (key == "reflectivity")
 			{
 				material.Reflectivity = std::stof(value);
+			}
+			else if (key == "normalTexture")
+			{
+				material.NormalAsset = value;
+				const auto texturePath = ResolveProjectAssetPath(value);
+				if (std::filesystem::exists(texturePath))
+				{
+					material.NormalTexture = Texture2D::Create(texturePath.string());
+					material.UseNormalMap = material.NormalTexture != nullptr;
+				}
+			}
+			else if (key == "specularTexture")
+			{
+				material.SpecularAsset = value;
+				const auto texturePath = ResolveProjectAssetPath(value);
+				if (std::filesystem::exists(texturePath))
+				{
+					material.SpecularTexture = Texture2D::Create(texturePath.string());
+					material.UseSpecularMap = material.SpecularTexture != nullptr;
+				}
+			}
+			else if (key == "environmentTexture")
+			{
+				material.EnvironmentAsset = value;
+				const auto texturePath = ResolveProjectAssetPath(value);
+				if (std::filesystem::exists(texturePath))
+				{
+					material.EnvironmentTexture = Texture2D::Create(texturePath.string());
+					material.UseEnvironmentMap = material.EnvironmentTexture != nullptr;
+				}
+			}
+			else if (key == "environmentStrength")
+			{
+				material.EnvironmentStrength = std::stof(value);
+			}
+			else if (key == "transparent")
+			{
+				material.Transparent = value == "1" || value == "true" || value == "True";
+			}
+			else if (key == "fakeLighting")
+			{
+				material.FakeLighting = value == "1" || value == "true" || value == "True";
 			}
 		}
 

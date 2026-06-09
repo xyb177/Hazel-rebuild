@@ -1,6 +1,13 @@
 #include "hzpch.h"
 #include "Hazel/Renderer/Renderer.h"
+#include "Hazel/Renderer/ParticleRenderer.h"
+#include "Hazel/Renderer/PostProcessRenderer.h"
 #include "Hazel/Renderer/Renderer2D.h"
+#include "Hazel/Renderer/Renderer3D.h"
+#include "Hazel/Renderer/ShadowRenderer.h"
+#include "Hazel/Renderer/SkyboxRenderer.h"
+#include "Hazel/Renderer/TerrainRenderer.h"
+#include "Hazel/Renderer/WaterRenderer.h"
 
 namespace Hazel {
 
@@ -12,10 +19,24 @@ namespace Hazel {
 
 		RenderCommand::Init();
 		Renderer2D::Init();
+		Renderer3D::Init();
+		SkyboxRenderer::Init();
+		ShadowRenderer::Init();
+		WaterRenderer::Init();
+		TerrainRenderer::Init();
+		ParticleRenderer::Init();
+		PostProcessRenderer::Init();
 	}
 
 	void Renderer::Shutdown()
 	{
+		PostProcessRenderer::Shutdown();
+		ParticleRenderer::Shutdown();
+		TerrainRenderer::Shutdown();
+		WaterRenderer::Shutdown();
+		ShadowRenderer::Shutdown();
+		SkyboxRenderer::Shutdown();
+		Renderer3D::Shutdown();
 		Renderer2D::Shutdown();
 	}
 
